@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:grid_frontend/blocs/avatar/avatar_bloc.dart';
 import 'package:grid_frontend/blocs/avatar/avatar_event.dart';
+import 'package:grid_frontend/blocs/avatar/avatar_state.dart';
 import 'package:grid_frontend/blocs/invitations/invitations_bloc.dart';
 import 'package:grid_frontend/blocs/invitations/invitations_state.dart';
 import 'package:grid_frontend/blocs/map/map_bloc.dart';
@@ -44,6 +45,7 @@ import 'package:grid_frontend/services/user_service.dart';
 import 'package:grid_frontend/styles/grid_colors.dart';
 import 'package:grid_frontend/styles/tokens.dart';
 import 'package:grid_frontend/utilities/lat_lng_validation.dart';
+import 'package:grid_frontend/utilities/time_ago_formatter.dart';
 import 'package:grid_frontend/widgets/app_initializer.dart';
 import 'package:grid_frontend/widgets/app_review_prompt.dart';
 import 'package:grid_frontend/widgets/buttons/compass_button.dart';
@@ -56,7 +58,6 @@ import 'package:grid_frontend/widgets/map_icon_info_bubble.dart';
 import 'package:grid_frontend/widgets/map_scroll_window.dart';
 import 'package:grid_frontend/widgets/onboarding_modal.dart';
 import 'package:grid_frontend/widgets/sharing_recipient_pill.dart';
-import 'package:grid_frontend/widgets/user_map_marker.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:maplibre_gl/maplibre_gl.dart' as ml;
 import 'package:matrix/matrix.dart';
@@ -68,6 +69,7 @@ import '../../widgets/layout/gap.dart';
 import 'grid_map_style.dart';
 import 'maplibre_camera_facade.dart';
 import 'marker_projection.dart';
+import 'native_user_markers.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
 
 // Helper class to return both zoom and center point
@@ -129,6 +131,13 @@ class _MapTabState extends State<MapTab>
   bool _hasCompletedOnboarding = false;
 
   ml.MapLibreMapController? _mlController;
+
+  // Contact pins drawn inside the map (see native_user_markers.dart), so
+  // they stay locked to the map while panning instead of lagging behind.
+  NativeUserMarkers? _nativeMarkers;
+  final Map<String, String> _markerNames = {};
+  final Set<String> _markerNameLookups = {};
+  Timer? _markerRefreshTimer;
   String? _styleJson;
   bool _isDarkStyle = false;
   final GlobalKey _mapKeyForSize = GlobalKey();
@@ -636,6 +645,8 @@ class _MapTabState extends State<MapTab>
     _syncManager?.removeListener(_onSyncStateChanged);
     _subscreenProvider?.removeListener(_onSubscreenChanged);
     _mlController?.removeListener(_onMaplibreCameraChanged);
+    _markerRefreshTimer?.cancel();
+    _nativeMarkers?.dispose();
     _mapStateSub?.cancel();
     _mapStateSub = null;
     _mapController.dispose();
@@ -1313,6 +1324,88 @@ class _MapTabState extends State<MapTab>
     _mapController.move(p, z == 0 ? 15.0 : z);
   }
 
+  /// Tap on an in-map contact pin.
+  void _onNativeMarkerTap(String userId) {
+    final loc = context
+        .read<MapBloc>()
+        .state
+        .userLocations
+        .cast<UserLocation?>()
+        .firstWhere((u) => u?.userId == userId, orElse: () => null);
+    if (loc == null) return;
+    _onMarkerTap(userId, loc.position);
+  }
+
+  /// Push the latest contact locations, selection and avatars to the
+  /// in-map pins. Cheap to call often: pins are only repainted when their
+  /// look changes.
+  void _syncNativeMarkers() {
+    final markers = _nativeMarkers;
+    if (markers == null || !mounted || !_isMapReady) return;
+
+    final mapState = context.read<MapBloc>().state;
+    final avatarBloc = context.read<AvatarBloc>();
+    final avatars = avatarBloc.state;
+    final colors = context.gridColors;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+
+    for (final loc in mapState.userLocations) {
+      final id = loc.userId;
+      // Ask for avatars we don't have yet (the old widget pins did this).
+      if (avatars.getAvatar(id) == null &&
+          !avatars.isLoading(id) &&
+          !avatars.hasRecentlyFailed(id)) {
+        avatarBloc.add(LoadAvatar(id));
+      }
+      // Look up display names once; re-sync when one arrives.
+      if (!_markerNames.containsKey(id) && _markerNameLookups.add(id)) {
+        userRepository?.getUserById(id).then((user) {
+          final n = user?.displayName?.trim();
+          if (n != null && n.isNotEmpty && mounted) {
+            _markerNames[id] = n;
+            _syncNativeMarkers();
+          }
+        }).catchError((_) {});
+      }
+    }
+
+    // Same rule as the old widget pins: green if updated in the last 10
+    // minutes, gray otherwise.
+    Color statusFor(String? ts) {
+      if (ts == null || TimeAgoFormatter.isOffline(ts)) return colors.text3;
+      final lastSeen = DateTime.tryParse(ts)?.toLocal();
+      if (lastSeen == null) return colors.text3;
+      return DateTime.now().difference(lastSeen).inMinutes <= 10
+          ? colors.mint
+          : colors.text3;
+    }
+
+    markers.sync(
+      List<UserLocation>.of(mapState.userLocations),
+      (loc) => UserPinSpec(
+        userId: loc.userId,
+        label: _markerNames[loc.userId] ??
+            loc.userId.split(':')[0].replaceFirst('@', ''),
+        selected: mapState.selectedUserId == loc.userId,
+        statusColor: statusFor(loc.timestamp),
+        dark: dark,
+        avatarBytes: avatars.getAvatar(loc.userId),
+        avatarVersion:
+            avatars.getLastUpdated(loc.userId)?.millisecondsSinceEpoch ?? 0,
+      ),
+      PinPalette(
+        pinFill: dark ? colors.surface : Colors.white,
+        pillFill: colors.surface.withOpacity(0.95),
+        pillBorder: colors.hairlineStrong,
+        text: colors.text,
+        danger: colors.danger,
+        driving: colors.driving,
+        badgeFill: dark ? colors.surface2 : Colors.white,
+      ),
+      MediaQuery.of(context).devicePixelRatio,
+    );
+  }
+
   void _onMarkerTap(String userId, LatLng position) async {
     context.read<MapBloc>().add(
           MapCenterOnLocation(
@@ -1501,11 +1594,29 @@ class _MapTabState extends State<MapTab>
                             _mlController = controller;
                             _mapController.attach(controller);
                             controller.addListener(_onMaplibreCameraChanged);
+                            _nativeMarkers?.dispose();
+                            _nativeMarkers = NativeUserMarkers(
+                              controller,
+                              onTap: _onNativeMarkerTap,
+                            );
                           },
                           onStyleLoadedCallback: () {
                             print('[SMART ZOOM] Style loaded — map ready');
                             if (mounted) setState(() => _isMapReady = true);
                             _mapController.syncFromController();
+
+                            // A style (re)load wipes all map symbols and
+                            // images, so rebuild the contact pins.
+                            _nativeMarkers?.reset();
+                            _mlController?.setSymbolIconAllowOverlap(true);
+                            _mlController?.setSymbolIconIgnorePlacement(true);
+                            _syncNativeMarkers();
+                            // Re-check every minute so pins turn gray when a
+                            // location goes stale, even with no new updates.
+                            _markerRefreshTimer ??= Timer.periodic(
+                              const Duration(minutes: 1),
+                              (_) => _syncNativeMarkers(),
+                            );
 
                             if (!_initialZoomCalculated) {
                               if (_locationManager?.currentLatLng == null) {
@@ -1785,44 +1896,18 @@ class _MapTabState extends State<MapTab>
                           );
                         },
                       ),
-                      // User-location markers (Stack overlay).
-                      BlocBuilder<MapBloc, MapState>(
-                        buildWhen: (previous, current) =>
+                      // Contact pins are drawn inside the map now (see
+                      // _syncNativeMarkers). These listeners keep them in
+                      // step with locations, selection and avatars.
+                      BlocListener<MapBloc, MapState>(
+                        listenWhen: (previous, current) =>
                             previous.userLocations != current.userLocations ||
                             previous.selectedUserId != current.selectedUserId,
-                        builder: (context, state) {
-                          if (!_isMapReady) return const SizedBox.shrink();
-                          return IgnorePointer(
-                            ignoring: false,
-                            child: Stack(
-                              children: state.userLocations.map((userLocation) {
-                                final pt = _screenPosFor(userLocation.position);
-                                // Marker box is 140 wide × 110 tall; the
-                                // pin tip sits at the bottom-center of the
-                                // box, which we want anchored at the lat/lng
-                                // screen point.
-                                return Positioned(
-                                  left: pt.dx - 70,
-                                  top: pt.dy - 110,
-                                  width: 140,
-                                  height: 110,
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.translucent,
-                                    onTap: () => _onMarkerTap(
-                                        userLocation.userId,
-                                        userLocation.position),
-                                    child: UserMapMarker(
-                                      userId: userLocation.userId,
-                                      isSelected: state.selectedUserId ==
-                                          userLocation.userId,
-                                      timestamp: userLocation.timestamp,
-                                    ),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                          );
-                        },
+                        listener: (context, state) => _syncNativeMarkers(),
+                        child: BlocListener<AvatarBloc, AvatarState>(
+                          listener: (context, state) => _syncNativeMarkers(),
+                          child: const SizedBox.shrink(),
+                        ),
                       ),
                       // Map-icons overlay.
                       BlocBuilder<MapIconsBloc, MapIconsState>(
