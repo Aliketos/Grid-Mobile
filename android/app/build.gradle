@@ -85,6 +85,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Debug builds also include x86_64 so they run on the Android
+            // emulator. Release builds stay phone-only (smaller download).
+            ndk {
+                abiFilters "x86_64"
+            }
+        }
         release {
             signingConfig localProperties.getProperty('storeFile') ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
