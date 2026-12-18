@@ -59,7 +59,7 @@ android {
     }
 
     defaultConfig {
-        applicationId "app.mygrid.grid"
+        applicationId "com.aliketos.familymap"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode flutterVersionCode.toInteger()
@@ -72,17 +72,21 @@ android {
 
 
     signingConfigs {
-        release {
-            keyAlias localProperties.getProperty('keyAlias')
-            keyPassword localProperties.getProperty('keyPassword')
-            storeFile file(localProperties.getProperty('storeFile'))
-            storePassword localProperties.getProperty('storePassword')
+        // Only set up release signing when a keystore is configured in
+        // local.properties. Without one, file(null) breaks every build.
+        if (localProperties.getProperty('storeFile')) {
+            release {
+                keyAlias localProperties.getProperty('keyAlias')
+                keyPassword localProperties.getProperty('keyPassword')
+                storeFile file(localProperties.getProperty('storeFile'))
+                storePassword localProperties.getProperty('storePassword')
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            signingConfig localProperties.getProperty('storeFile') ? signingConfigs.release : signingConfigs.debug
             minifyEnabled true
             shrinkResources false
         }
