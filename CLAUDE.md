@@ -12,6 +12,15 @@ branding). Fork of Grid (Rezivure/Grid-Mobile): Flutter + Matrix E2EE, AGPL-3.0.
 - Be strict about debug-only vs release behavior. Emulator helpers must be debug + emulator
   only. Record every temporary or debug change in `DEV_NOTES.md`.
 
+## Where the design came from
+The design and the first code (plan rules, native map pins, killed-app handoff, test routes)
+were worked out with the owner in a separate Claude chat that has the full history of
+the reasoning. Work from `docs/PLAN.md`, this file and `DEV_NOTES.md` first; they hold the
+decisions. Only in extreme cases, when a design question truly can't be answered from them
+and guessing would risk building the wrong thing, ask the owner to take one short,
+specific question to that design chat, and wait for the answer before building that part.
+Don't do this for ordinary choices; make a sensible call and mention it.
+
 ## Environment
 - Flutter pinned to 3.41.5 (don't upgrade). Java 21 Temurin via `flutter config --jdk-dir`.
   Gradle 8.11.1, NDK 28.0.12433566. Windows laptop, no Mac.
