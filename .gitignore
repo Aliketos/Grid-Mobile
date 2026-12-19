@@ -91,3 +91,6 @@ maestro-core-debug-*/
 
 # Generated localizations (rebuilt by flutter pub get)
 lib/l10n/generated/
+
+# Local debug logs (contain user IDs and locations)
+logs/

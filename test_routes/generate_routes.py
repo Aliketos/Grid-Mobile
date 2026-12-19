@@ -1,4 +1,6 @@
-import math, random, datetime
+import math, os, random, datetime
+HERE = os.path.dirname(os.path.abspath(__file__))
+EDGE_CASES = {'01', '03', '05', '07', '08'}
 random.seed(7)
 # Local frame anchored near 5th Ave & 42nd St, Manhattan (approximate).
 LAT0, LON0 = 40.75318, -73.98064
@@ -40,14 +42,18 @@ class Track:
         self.t += datetime.timedelta(seconds=1)
         self.emit((self.pos[0]+offset_m[0], self.pos[1]+offset_m[1]))
     def save(self, name, desc):
-        with open(name,'w') as f:
+        # Error-inducing scenarios go in edge_cases/, everyday ones in normal/.
+        folder = 'edge_cases' if name[:2] in EDGE_CASES else 'normal'
+        os.makedirs(os.path.join(HERE, folder), exist_ok=True)
+        path = os.path.join(HERE, folder, name)
+        with open(path,'w') as f:
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="test-route-generator" xmlns="http://www.topografix.com/GPX/1/1">\n')
             f.write(f'  <metadata><name>{name[:-4]}</name><desc>{desc}</desc></metadata>\n  <trk><name>{name[:-4]}</name><trkseg>\n')
             for (la,lo),t in self.pts:
                 f.write(f'    <trkpt lat="{la:.6f}" lon="{lo:.6f}"><time>{t.strftime("%Y-%m-%dT%H:%M:%SZ")}</time></trkpt>\n')
             f.write('  </trkseg></trk>\n</gpx>\n')
         dur = (self.pts[-1][1]-self.pts[0][1]).total_seconds()/60
-        print(f'{name}: {len(self.pts)} pts, {dur:.1f} min')
+        print(f'{folder}/{name}: {len(self.pts)} pts, {dur:.1f} min')
 
 # 01 stationary with GPS noise
 T = Track(grid('Park', 38)); T.emit(T.pos, 10)
