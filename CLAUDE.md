@@ -21,8 +21,9 @@ branding). Fork of Grid (Rezivure/Grid-Mobile): Flutter + Matrix E2EE, AGPL-3.0.
 - Logs from a killed app: `adb logcat | findstr Plan` in a separate terminal.
 
 ## Design source of truth
-"Location sending and GPS plan" doc:
-https://claude.ai/artifact/YEXhBJFiovwfVLMvnZvGPi
+**Read `docs/PLAN.md` before any location, drive, history, battery or sync work.** It is the
+full design (copy of the "Location sending and GPS plan" Claude Doc). If a decision changes,
+update `docs/PLAN.md` in the same commit and tell the owner so the Claude Doc can be updated.
 Key decisions (don't relitigate):
 - Nobody viewing: latest location at most every 15 min, only if actually moved
   (>max(20 m, accuracy)); important moments (stopped, drive start/end, battery saver on,
