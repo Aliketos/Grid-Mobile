@@ -13,10 +13,22 @@ Keep this list current whenever a temporary or debug-only change is made.
   The Play Store will not accept that. Create a real release keystore before publishing,
   and never commit it.
 
+- **"Use plan sending rules (experimental)" switch** (Developer settings; pref
+  `plan_rules_enabled`; `lib/services/location/plan_send_policy.dart`). Off by default so
+  Grid's Sharing modes stay the battery baseline. Available in all builds (behind the hidden
+  Developer Tools) so it can be battery-tested in a release build. Remove the switch and make
+  the plan the default once it's proven.
+
 ## Debug-only by design (safe to keep)
 
 - **x86_64 in debug builds only** (`android/app/build.gradle`, `buildTypes.debug.ndk`).
   Lets debug builds run on the Android emulator. Release builds stay ARM-only.
+
+- **"Force moving (emulator testing)" switch** (Developer settings; files:
+  `lib/services/debug/emulator_motion_override.dart`, `isDebugEmulator` in
+  `MainActivity.kt`). Emulators have no real motion sensors, so the location
+  library thinks a GPX route is "stationary". The switch forces "moving". It only
+  appears in debug builds on an emulator, is never saved, and resets on restart.
 
 ## Environment
 

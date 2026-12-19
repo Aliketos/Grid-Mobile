@@ -8,6 +8,7 @@ import '../../utilities/lat_lng_validation.dart';
 import '../sharing_state_notifier.dart';
 import 'location_service_config.dart';
 import 'location_update.dart';
+import 'plan_send_policy.dart';
 
 /// User-facing "Sharing mode" — maps to a `libre_location` preset plus a
 /// throttling profile inside [LocationDispatch].
@@ -81,6 +82,23 @@ class LocationDispatch {
 
   bool _started = false;
 
+  // New sending rules from the "Location sending and GPS plan" doc.
+  // Off by default for now so Grid's modes stay the baseline for battery
+  // comparisons; switched in Developer settings (pref 'plan_rules_enabled').
+  // Listed in DEV_NOTES.md until it becomes the default.
+  final PlanSendPolicy _plan = PlanSendPolicy();
+  bool _planRules = false;
+
+  /// Whether the plan's sending rules are active instead of Grid's.
+  bool get planRulesEnabled => _planRules;
+
+  /// Turns the plan's sending rules on or off, and remembers the choice.
+  Future<void> setPlanRules(bool enabled) async {
+    _planRules = enabled;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('plan_rules_enabled', enabled);
+  }
+
   // Fires once per successful post to rooms. UI (the sharing pill) listens
   // to animate a "just broadcast" cue. Never emits while sharing is paused.
   final _broadcastController = StreamController<void>.broadcast();
@@ -107,8 +125,10 @@ class LocationDispatch {
     // Hydrate the user-chosen mode without blocking the start path.
     final prefs = await SharedPreferences.getInstance();
     _mode = SharingModePref.fromPrefValue(prefs.getString('sharing_mode'));
+    _planRules = prefs.getBool('plan_rules_enabled') ?? false;
 
     _motionSub = libre.LibreLocation.onMotionChange.listen((p) {
+      _plan.onMotionChanged(p.isMoving);
       if (!p.isMoving) {
         _justEnteredStill = true;
       }
@@ -162,6 +182,8 @@ class LocationDispatch {
     // timed heartbeat bails us out. Dropping it here keeps the bookkeeping
     // anchored to the last *real* position (complements the send-path guard).
     if (!isFiniteLatLng(fix.latitude, fix.longitude)) return false;
+
+    if (_planRules) return _plan.shouldPost(fix, DateTime.now());
 
     final now = DateTime.now();
     final last = _lastPostAt;

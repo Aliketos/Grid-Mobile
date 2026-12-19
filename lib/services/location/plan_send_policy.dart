@@ -1,0 +1,142 @@
+import 'dart:math' as math;
+
+import 'location_update.dart';
+
+/// Sending rules from the "Location sending and GPS plan" doc
+/// (nobody-viewing case). Pure Dart with an injected clock, so every rule
+/// is unit-tested without a phone or emulator.
+///
+/// Rules implemented here:
+/// - First valid fix of a session is always sent.
+/// - Final update when the person stops moving (an "important moment").
+/// - Otherwise a "latest location" goes out at most every 15 minutes, and
+///   only if the phone [actuallyMoved].
+/// - Nothing is ever sent just because time passed while still
+///   (no "still here" heartbeat).
+///
+/// Not here yet (later steps): GPS snapshot per upload, trip start/end,
+/// place arrive/leave, battery moments, viewing leases and Locate.
+class PlanSendPolicy {
+  PlanSendPolicy({
+    this.latestInterval = const Duration(minutes: 15),
+    this.minMoveMeters = 20.0,
+  });
+
+  /// Longest gap between "latest location" uploads while moving.
+  final Duration latestInterval;
+
+  /// Smallest real move that counts, before accuracy is considered.
+  final double minMoveMeters;
+
+  LocationUpdate? _lastSent;
+  DateTime? _lastSentAt;
+  bool _justStopped = false;
+
+  /// Feed motion changes from the location library. A switch to "not
+  /// moving" arms one final "arrived here" update.
+  void onMotionChanged(bool isMoving) {
+    if (!isMoving && _lastSent != null) _justStopped = true;
+  }
+
+  /// actuallyMoved = motion sensors say moving AND the fix is farther from
+  /// the last SENT location than max(20 m, the fix's accuracy).
+  bool actuallyMoved(LocationUpdate fix) {
+    final last = _lastSent;
+    if (last == null) return true;
+    if (!fix.isMoving) return false;
+    final threshold = math.max(minMoveMeters, fix.accuracy);
+    return haversineMeters(
+          last.latitude, last.longitude, fix.latitude, fix.longitude) >
+        threshold;
+  }
+
+  /// True if [fix] should be uploaded now. Records it when true.
+  /// The caller has already rejected paused sharing and invalid coordinates.
+  bool shouldPost(LocationUpdate fix, DateTime now) {
+    // First fix of the session.
+    if (_lastSent == null || _lastSentAt == null) {
+      _record(fix, now);
+      return true;
+    }
+
+    // Final update on stop, so others see where the person arrived.
+    if (_justStopped) {
+      _justStopped = false;
+      _record(fix, now);
+      return true;
+    }
+
+    // Latest location: at most every 15 min, and only after a real move.
+    if (now.difference(_lastSentAt!) >= latestInterval && actuallyMoved(fix)) {
+      _record(fix, now);
+      return true;
+    }
+
+    return false;
+  }
+
+  void _record(LocationUpdate fix, DateTime at) {
+    _lastSent = fix;
+    _lastSentAt = at;
+  }
+
+  /// Distance in meters between two lat/lng points.
+  static double haversineMeters(
+      double lat1, double lon1, double lat2, double lon2) {
+    const earthMeters = 6371000.0;
+    double rad(double d) => d * math.pi / 180.0;
+    final dLat = rad(lat2 - lat1);
+    final dLon = rad(lon2 - lon1);
+    final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+        math.cos(rad(lat1)) *
+            math.cos(rad(lat2)) *
+            math.sin(dLon / 2) *
+            math.sin(dLon / 2);
+    return earthMeters * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a));
+  }
+}
+
+/// Activity buckets used by the plan.
+enum PlanActivity { still, walking, driving, unknown }
+
+/// The plan's unknown-activity rule:
+/// 1. Use the last known activity if it is from the past few minutes.
+/// 2. No recent history: use GPS speed (about 15 mph or faster = driving).
+/// 3. Nothing to go on: walking if moving, still if not.
+///
+/// Used later for GPS reading levels and viewing; not by [PlanSendPolicy].
+class PlanActivityResolver {
+  PlanActivityResolver({
+    this.memory = const Duration(minutes: 5),
+    this.drivingSpeedMps = 6.7, // about 15 mph
+  });
+
+  final Duration memory;
+  final double drivingSpeedMps;
+
+  PlanActivity? _last;
+  DateTime? _lastAt;
+
+  PlanActivity resolve({
+    required PlanActivity reported,
+    required DateTime now,
+    double? speedMps,
+    bool? isMoving,
+  }) {
+    if (reported != PlanActivity.unknown) {
+      _last = reported;
+      _lastAt = now;
+      return reported;
+    }
+    final last = _last;
+    final lastAt = _lastAt;
+    if (last != null && lastAt != null && now.difference(lastAt) <= memory) {
+      return last;
+    }
+    if (speedMps != null && speedMps >= drivingSpeedMps) {
+      return PlanActivity.driving;
+    }
+    if (isMoving == false) return PlanActivity.still;
+    return PlanActivity.walking;
+  }
+}

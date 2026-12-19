@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
 import 'package:grid_frontend/services/debug_log_service.dart';
+import 'package:grid_frontend/services/debug/emulator_motion_override.dart';
+import 'package:grid_frontend/services/location/location_dispatch.dart';
 
 class DeveloperSettingsScreen extends StatefulWidget {
   const DeveloperSettingsScreen({Key? key}) : super(key: key);
@@ -56,6 +59,48 @@ class _DeveloperSettingsScreenState extends State<DeveloperSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // Temporary A/B switch (all builds, hidden behind Developer Tools):
+          // compare the plan's sending rules against Grid's modes, including
+          // battery tests on a real phone. Remove once the plan is the default.
+          SwitchListTile(
+            title: const Text('Use plan sending rules (experimental)'),
+            subtitle: const Text(
+              'Latest location at most every 15 min and only after a real '
+              'move, one update when you stop, nothing while still. '
+              'Off = Grid\'s current Sharing mode rules.',
+            ),
+            value: context.read<LocationDispatch>().planRulesEnabled,
+            onChanged: (val) async {
+              await context.read<LocationDispatch>().setPlanRules(val);
+              setState(() {});
+            },
+          ),
+          const Divider(height: 24),
+          // DEBUG + EMULATOR ONLY: hidden everywhere else.
+          FutureBuilder<bool>(
+            future: EmulatorMotionOverride.isAvailable(),
+            builder: (context, snapshot) {
+              if (snapshot.data != true) return const SizedBox.shrink();
+              return ValueListenableBuilder<bool>(
+                valueListenable: EmulatorMotionOverride.enabled,
+                builder: (context, on, _) => Column(
+                  children: [
+                    SwitchListTile(
+                      title: const Text('Force moving (emulator testing)'),
+                      subtitle: const Text(
+                        'Emulators have no real motion sensors, so GPX routes '
+                        'look "stationary" and send few updates. Turn this on '
+                        'before playing a route. Resets when the app restarts.',
+                      ),
+                      value: on,
+                      onChanged: (val) => EmulatorMotionOverride.setEnabled(val),
+                    ),
+                    const Divider(height: 24),
+                  ],
+                ),
+              );
+            },
+          ),
           // Enable toggle
           SwitchListTile(
             title: Text(context.l10n.settingsDevEnableDebugLogging),
