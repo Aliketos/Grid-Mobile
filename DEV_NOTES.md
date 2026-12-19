@@ -14,13 +14,23 @@ Keep this list current whenever a temporary or debug-only change is made.
   and never commit it.
 
 - **"Use plan sending rules (experimental)" switch** (Developer settings; pref
-  `plan_rules_enabled`; `plan_send_policy.dart`, `plan_reading_level.dart`). When on, it also
+  `plan_rules_enabled`; `plan_send_policy.dart`, `plan_reading_level.dart`, `plan_engine.dart`). When on, it also
   picks the GPS level (library `low` preset for walking/still, `high` for the whole drive: a drive
   ends only after 5 min parked or 2 min of confirmed walking) and takes a
   GPS snapshot for uploads whose reading is worse than 20 m. Off by default so
   Grid's Sharing modes stay the battery baseline. Available in all builds (behind the hidden
   Developer Tools) so it can be battery-tested in a release build. Remove the switch and make
   the plan the default once it's proven.
+  - **Killed app (Android):** the same rules run in the background handler
+    (`android_background_task.dart`) from state saved in prefs (`plan_engine.dart`,
+    `plan_headless.dart`). The app stamps `plan_main_alive_at` every 30 s; while that's fresh
+    the background handler sends nothing (it gets readings even while the app is open, and
+    used to send every one of them). When killed, the library reads GPS + cell/Wi-Fi together
+    at the service's interval, so the level is set as that interval: 15 s during a drive,
+    5 min otherwise. **Battery-test the 5-minute killed-app interval**; Grid's low preset
+    used up to 30 min.
+  - Known limit while killed: no activity reports, so "walked away from the car" can't be
+    seen; the drive ends after 5 min parked instead. Google activity recognition fixes this.
 
 ## Debug-only by design (safe to keep)
 

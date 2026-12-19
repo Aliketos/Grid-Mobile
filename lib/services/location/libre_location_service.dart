@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'location_service.dart';
 import 'location_update.dart';
 import 'location_service_config.dart';
+import 'plan_headless.dart';
 import 'plan_reading_level.dart';
 import 'package:grid_frontend/services/debug_log_service.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
@@ -46,6 +47,11 @@ class LibreLocationService implements LocationService {
     try {
       final preset = _presetForMode(_config.mode);
       final locationConfig = _buildStartConfig(_config);
+      // The killed-app background engine rebuilds its config from this.
+      try {
+        await PlanHeadless.saveStartConfig(
+            await SharedPreferences.getInstance(), locationConfig);
+      } catch (_) {}
 
       // Use preset API so AutoAdapter manages iOS background survival
       await libre.LibreLocation.start(preset: preset, config: locationConfig);

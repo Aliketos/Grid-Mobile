@@ -1,0 +1,170 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:libre_location/libre_location.dart' as libre;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'location_update.dart';
+import 'plan_reading_level.dart';
+import 'plan_send_policy.dart';
+
+/// What the plan decided for one reading.
+class PlanDecision {
+  const PlanDecision({
+    required this.post,
+    required this.preset,
+    this.driveEvent,
+  });
+
+  /// Upload this reading now.
+  final bool post;
+
+  /// Reading level the phone should be on now.
+  final libre.TrackingPreset preset;
+
+  /// Set when a drive started or ended on this reading.
+  final PlanDriveEvent? driveEvent;
+}
+
+/// All plan rules for one phone, in one place, with saved state.
+///
+/// The same engine runs in the normal app ([LocationDispatch]) and in the
+/// Android background handler that runs while the app is killed, so
+/// location behaves the same whether the app is open, in the background,
+/// or closed. State is saved to SharedPreferences after every decision.
+class PlanEngine {
+  PlanEngine({PlanSendPolicy? policy, PlanDriveDetector? drive})
+      : policy = policy ?? PlanSendPolicy(),
+        drive = drive ?? PlanDriveDetector();
+
+  static const prefsKey = 'plan_engine_state';
+
+  /// Activity reports older than this count as unknown: the library only
+  /// reports changes, so an old "driving" may no longer be true.
+  static const reportFreshFor = Duration(minutes: 2);
+
+  final PlanSendPolicy policy;
+  final PlanDriveDetector drive;
+
+  PlanActivity _reported = PlanActivity.unknown;
+  DateTime? _reportedAt;
+
+  // Last reading, for working out speed when a reading has none.
+  double? _prevLat, _prevLng, _prevAcc;
+  DateTime? _prevAt;
+
+  libre.TrackingPreset get preset =>
+      PlanReadingLevel.presetFor(driving: drive.isDriving);
+
+  /// Any activity source (the location library today, Google's activity
+  /// recognition on Android later) reports here.
+  void reportActivity(PlanActivity activity, DateTime at) {
+    _reported = activity;
+    _reportedAt = at;
+  }
+
+  PlanActivity freshReport(DateTime now) {
+    final at = _reportedAt;
+    if (at == null || now.difference(at) > reportFreshFor) {
+      return PlanActivity.unknown;
+    }
+    return _reported;
+  }
+
+  /// [endDriveAfterSilence]: killed app only, see
+  /// [PlanDriveDetector.endIfSilent].
+  PlanDecision onFix(LocationUpdate fix, DateTime now,
+      {Duration? endDriveAfterSilence}) {
+    // Check the time since the last reading first, then this reading.
+    final silenceEvent = endDriveAfterSilence == null
+        ? drive.tick(now)
+        : (drive.endIfSilent(now, endDriveAfterSilence) ?? drive.tick(now));
+    final speed = _speedFor(fix);
+    _prevLat = fix.latitude;
+    _prevLng = fix.longitude;
+    _prevAcc = fix.accuracy;
+    _prevAt = fix.timestamp;
+    final event = drive.onFix(
+          reported: freshReport(now),
+          now: now,
+          speedMps: speed,
+          isMoving: fix.isMoving,
+        ) ??
+        silenceEvent;
+    final post = policy.shouldPost(fix, now);
+    return PlanDecision(post: post, preset: preset, driveEvent: event);
+  }
+
+  PlanDecision onMotion(bool isMoving, DateTime now) {
+    policy.onMotionChanged(isMoving);
+    final event = drive.onMotion(isMoving: isMoving, now: now);
+    return PlanDecision(post: false, preset: preset, driveEvent: event);
+  }
+
+  PlanDecision tick(DateTime now) =>
+      PlanDecision(post: false, preset: preset, driveEvent: drive.tick(now));
+
+  /// GPS speed when the reading has one; otherwise the speed implied by the
+  /// last two readings. Cell/Wi-Fi readings rarely carry a speed, and their
+  /// error can fake one, so the implied speed only counts when the move is
+  /// bigger than both readings' accuracy combined.
+  double? _speedFor(LocationUpdate fix) {
+    if (fix.speed > 0) return fix.speed;
+    final lat = _prevLat, lng = _prevLng, acc = _prevAcc, at = _prevAt;
+    if (lat == null || lng == null || acc == null || at == null) return null;
+    final seconds = fix.timestamp.difference(at).inMilliseconds / 1000.0;
+    if (seconds < 20 || seconds > 600) return null;
+    final meters = PlanSendPolicy.haversineMeters(
+        lat, lng, fix.latitude, fix.longitude);
+    if (meters <= math.max(0, acc) + math.max(0, fix.accuracy)) return null;
+    return meters / seconds;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'v': 1,
+        'policy': policy.toJson(),
+        'drive': drive.toJson(),
+        'reported': _reported.name,
+        'reportedAt': _reportedAt?.millisecondsSinceEpoch,
+        'prevLat': _prevLat,
+        'prevLng': _prevLng,
+        'prevAcc': _prevAcc,
+        'prevAt': _prevAt?.millisecondsSinceEpoch,
+      };
+
+  void loadJson(Map<String, dynamic> j) {
+    if (j['policy'] is Map) {
+      policy.loadJson(Map<String, dynamic>.from(j['policy'] as Map));
+    }
+    if (j['drive'] is Map) {
+      drive.loadJson(Map<String, dynamic>.from(j['drive'] as Map));
+    }
+    _reported = PlanActivity.values.firstWhere(
+      (a) => a.name == j['reported'],
+      orElse: () => PlanActivity.unknown,
+    );
+    final ra = j['reportedAt'];
+    _reportedAt = ra is int ? DateTime.fromMillisecondsSinceEpoch(ra) : null;
+    _prevLat = (j['prevLat'] as num?)?.toDouble();
+    _prevLng = (j['prevLng'] as num?)?.toDouble();
+    _prevAcc = (j['prevAcc'] as num?)?.toDouble();
+    final pa = j['prevAt'];
+    _prevAt = pa is int ? DateTime.fromMillisecondsSinceEpoch(pa) : null;
+  }
+
+  /// Loads the saved engine, or a fresh one if nothing valid is saved.
+  static PlanEngine load(SharedPreferences prefs) {
+    final engine = PlanEngine();
+    final raw = prefs.getString(prefsKey);
+    if (raw == null) return engine;
+    try {
+      engine.loadJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+    } catch (_) {
+      // Corrupt or older format: start fresh rather than crash.
+    }
+    return engine;
+  }
+
+  Future<void> save(SharedPreferences prefs) =>
+      prefs.setString(prefsKey, jsonEncode(toJson()));
+}

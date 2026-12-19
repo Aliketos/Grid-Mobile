@@ -31,6 +31,8 @@ enum PlanDriveEvent { started, ended }
 /// - walked away: walking reported AND a known speed under
 ///   [walkingMaxSpeedMps] (about 5 mph) for [walkAwayAfter] (2 min).
 ///
+/// - (killed app only) no readings at all for a while, see [endIfSilent].
+///
 /// Slow speed alone (traffic, red lights, parking lots) never ends a drive.
 /// A reading without a speed can't confirm walking.
 class PlanDriveDetector {
@@ -51,6 +53,7 @@ class PlanDriveDetector {
   DateTime? _lastEvidenceAt;
   DateTime? _stillSince;
   DateTime? _walkingSince;
+  DateTime? _lastFixAt;
 
   bool get isDriving => _driving;
   DateTime? get drivingSince => _drivingSince;
@@ -63,6 +66,7 @@ class PlanDriveDetector {
     _driving = true;
     _drivingSince = since;
     _lastEvidenceAt = lastEvidenceAt;
+    _lastFixAt = lastEvidenceAt;
     _stillSince = null;
     _walkingSince = null;
   }
@@ -76,6 +80,7 @@ class PlanDriveDetector {
   }) {
     // Only fresh reports and speed count. No "last known activity" memory
     // here: a stale "driving" could otherwise keep a parked drive alive.
+    _lastFixAt = now;
     final fastEnough = speedMps != null && speedMps >= drivingSpeedMps;
     final evidence = reported == PlanActivity.driving || fastEnough;
 
@@ -84,6 +89,7 @@ class PlanDriveDetector {
       _driving = true;
       _drivingSince = now;
       _lastEvidenceAt = now;
+      _lastFixAt = now;
       _stillSince = null;
       _walkingSince = null;
       return PlanDriveEvent.started;
@@ -140,11 +146,49 @@ class PlanDriveDetector {
     final walkedAway =
         walking != null && now.difference(walking) >= walkAwayAfter;
     if (!parked && !walkedAway) return null;
+    return _end();
+  }
+
+  /// Ends the drive if no reading arrived for [after]. Only for the killed
+  /// app, where the service reads every 15 s during a drive no matter what,
+  /// so silence means the phone or location was turned off. The open app
+  /// can go quiet normally (stopped in traffic, GPS waiting for movement).
+  PlanDriveEvent? endIfSilent(DateTime now, Duration after) {
+    final lastFix = _lastFixAt;
+    if (!_driving || lastFix == null) return null;
+    if (now.difference(lastFix) < after) return null;
+    return _end();
+  }
+
+  PlanDriveEvent _end() {
     _driving = false;
     _drivingSince = null;
     _stillSince = null;
     _walkingSince = null;
     return PlanDriveEvent.ended;
+  }
+
+  /// Saved state, so the drive survives the app being killed (the
+  /// background handler loads and saves it on every reading).
+  Map<String, dynamic> toJson() => {
+        'driving': _driving,
+        'since': _drivingSince?.millisecondsSinceEpoch,
+        'evidence': _lastEvidenceAt?.millisecondsSinceEpoch,
+        'still': _stillSince?.millisecondsSinceEpoch,
+        'walking': _walkingSince?.millisecondsSinceEpoch,
+        'lastFix': _lastFixAt?.millisecondsSinceEpoch,
+      };
+
+  void loadJson(Map<String, dynamic> j) {
+    DateTime? t(String k) => j[k] is int
+        ? DateTime.fromMillisecondsSinceEpoch(j[k] as int)
+        : null;
+    _driving = j['driving'] == true;
+    _drivingSince = t('since');
+    _lastEvidenceAt = t('evidence');
+    _stillSince = t('still');
+    _walkingSince = t('walking');
+    _lastFixAt = t('lastFix');
   }
 
   /// Maps the location library's activity names onto the plan's buckets.

@@ -84,6 +84,39 @@ class PlanSendPolicy {
     _lastSentAt = at;
   }
 
+  /// Saved state, so the rules survive the app being killed.
+  Map<String, dynamic> toJson() => {
+        'lat': _lastSent?.latitude,
+        'lng': _lastSent?.longitude,
+        'acc': _lastSent?.accuracy,
+        'at': _lastSentAt?.millisecondsSinceEpoch,
+        'stopped': _justStopped,
+      };
+
+  void loadJson(Map<String, dynamic> j) {
+    final lat = (j['lat'] as num?)?.toDouble();
+    final lng = (j['lng'] as num?)?.toDouble();
+    final at = j['at'];
+    if (lat != null && lng != null && at is int) {
+      final when = DateTime.fromMillisecondsSinceEpoch(at);
+      _lastSent = LocationUpdate(
+        latitude: lat,
+        longitude: lng,
+        accuracy: (j['acc'] as num?)?.toDouble() ?? 0,
+        speed: 0,
+        heading: 0,
+        altitude: 0,
+        timestamp: when,
+        isMoving: false,
+      );
+      _lastSentAt = when;
+    } else {
+      _lastSent = null;
+      _lastSentAt = null;
+    }
+    _justStopped = j['stopped'] == true;
+  }
+
   /// Distance in meters between two lat/lng points.
   static double haversineMeters(
       double lat1, double lon1, double lat2, double lon2) {

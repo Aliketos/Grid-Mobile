@@ -3,6 +3,12 @@ import 'location/location_update.dart';
 import 'linked_agent_service.dart';
 import 'matrix_http_client.dart';
 import 'location/location_sharing_guard.dart';
+import 'location/plan_engine.dart';
+import 'location/plan_headless.dart';
+import 'location/plan_send_policy.dart' show planSnapshotAccuracyMeters;
+import 'package:libre_location/libre_location.dart' as libre;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:grid_frontend/utilities/lat_lng_validation.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/widgets.dart' show WidgetsFlutterBinding;
 import 'package:flutter/services.dart' show MethodChannel;
@@ -163,6 +169,71 @@ Future<void> processBackgroundLocation(
   return run;
 }
 
+/// Runs the same plan rules the app uses (see [PlanHeadless]). Returns the
+/// reading to send (possibly a sharper GPS snapshot), or null to skip it.
+/// With plan rules off this returns [fix] unchanged: Grid's behavior.
+Future<LocationUpdate?> _applyPlanRules(LocationUpdate fix) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    // Another isolate (the app) may have written since this one cached.
+    await prefs.reload();
+    if (!(prefs.getBool('plan_rules_enabled') ?? false)) return fix;
+    final now = DateTime.now();
+    if (PlanHeadless.mainIsHandling(prefs, now)) {
+      // The app is running and applying the rules to its own readings.
+      return null;
+    }
+    final engine = PlanEngine.load(prefs);
+    final decision = engine.onFix(fix, now,
+        endDriveAfterSilence: PlanHeadless.silenceEndsDriveAfter);
+    await engine.save(prefs);
+    final event = decision.driveEvent;
+    if (event != null) print('[Plan/headless] drive ${event.name}');
+    await PlanHeadless.applyLevel(prefs, decision.preset);
+    if (!decision.post) return null;
+    if (fix.accuracy > planSnapshotAccuracyMeters) {
+      final snap = await _gpsSnapshot(fix);
+      if (snap != null) return snap;
+    }
+    return fix;
+  } catch (e) {
+    // Never lose a reading to a plan bug: fall back to Grid's behavior.
+    print('[Plan/headless] rules failed, sending as before: $e');
+    return fix;
+  }
+}
+
+/// One sharp GPS reading for a send, like the app's getGpsSnapshot.
+/// Keeps the battery info from the reading that triggered it.
+Future<LocationUpdate?> _gpsSnapshot(LocationUpdate from) async {
+  try {
+    final p = await libre.LibreLocation.getCurrentPosition(
+      accuracy: libre.Accuracy.high,
+      samples: 1,
+      timeout: 15,
+      maximumAge: 0,
+      persist: false,
+    ).timeout(const Duration(seconds: 18));
+    if (p.accuracy > planSnapshotAccuracyMeters) return null;
+    if (!isFiniteLatLng(p.latitude, p.longitude)) return null;
+    return LocationUpdate(
+      latitude: p.latitude,
+      longitude: p.longitude,
+      accuracy: p.accuracy,
+      speed: p.speed,
+      heading: p.heading,
+      altitude: p.altitude,
+      timestamp: p.timestamp,
+      isMoving: from.isMoving,
+      batteryLevel: from.batteryLevel,
+      isCharging: from.isCharging,
+    );
+  } catch (e) {
+    print('[Plan/headless] GPS snapshot unavailable: $e');
+    return null;
+  }
+}
+
 Future<void> _ensureVodInitialized() async {
   if (_vodInitialized) return;
   try {
@@ -192,7 +263,7 @@ Future<void> _processBackgroundLocationBody(
   double? batteryLevel,
   bool? isCharging,
 }) async {
-  final location = LocationUpdate(
+  var location = LocationUpdate(
     latitude: latitude,
     longitude: longitude,
     accuracy: accuracy,
@@ -209,6 +280,10 @@ Future<void> _processBackgroundLocationBody(
     // Check before opening Matrix or its database. This also protects a
     // headless cold start at home when no platform geofence event fires.
     if (!await LocationSharingGuard.instance.allows(location)) return;
+    // Plan rules (when switched on) decide whether this reading is sent.
+    final planned = await _applyPlanRules(location);
+    if (planned == null) return;
+    location = planned;
     // Reuse cached instances if available
     if (_cachedClient == null) {
       print('[HeadlessTask] 🔄 Initializing Matrix client (first run)');
