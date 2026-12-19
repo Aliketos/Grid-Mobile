@@ -19,6 +19,10 @@ abstract class LocationService {
   /// Get the current position immediately.
   Future<LocationUpdate> getCurrentPosition();
 
+  /// One quick high-accuracy reading that is NOT emitted on
+  /// [locationStream]. Null if no fix arrives in time.
+  Future<LocationUpdate?> getGpsSnapshot({int timeoutSeconds = 15});
+
   /// Request location permissions.
   Future<bool> requestPermission();
 

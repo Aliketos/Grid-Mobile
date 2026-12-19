@@ -2,6 +2,10 @@ import 'dart:math' as math;
 
 import 'location_update.dart';
 
+/// A plan upload uses its reading as-is when it's at least this accurate;
+/// otherwise the app tries a quick GPS snapshot first.
+const double planSnapshotAccuracyMeters = 20.0;
+
 /// Sending rules from the "Location sending and GPS plan" doc
 /// (nobody-viewing case). Pure Dart with an injected clock, so every rule
 /// is unit-tested without a phone or emulator.

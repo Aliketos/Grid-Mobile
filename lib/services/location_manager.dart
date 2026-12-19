@@ -183,6 +183,11 @@ class LocationManager with ChangeNotifier {
     notifyListeners();
   }
 
+  /// Plan rules: one quick GPS reading to attach to an upload, so the pin
+  /// lands on the right street. Not emitted on [locationStream].
+  Future<LocationUpdate?> getGpsSnapshot({int timeoutSeconds = 15}) =>
+      _locationService.getGpsSnapshot(timeoutSeconds: timeoutSeconds);
+
   // Manually request the current location (e.g., for a "Ping" button)
   // This ALWAYS gets a fresh location, bypassing any throttling
   Future<LocationUpdate?> grabLocationAndPing() async {

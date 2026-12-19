@@ -19,6 +19,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'location_manager.dart';
 import 'location/location_dispatch.dart';
 import 'location/location_update.dart';
+import 'location/plan_send_policy.dart' show planSnapshotAccuracyMeters;
+import 'package:grid_frontend/utilities/lat_lng_validation.dart';
 import 'linked_agent_service.dart';
 import 'location/location_sharing_guard.dart';
 import 'package:grid_frontend/models/room.dart' as GridRoom;
@@ -94,7 +96,21 @@ class RoomService {
       // fall through to the old "post every fix" behavior so we don't
       // black-hole updates.
       if (locationDispatch == null || locationDispatch!.shouldPost(location)) {
-        _handleLocationUpdate(location);
+        var toSend = location;
+        // Plan rules: a cell/Wi-Fi reading can be 20-100 m off. Try one
+        // quick GPS reading (up to ~15 s) and send it instead if it's good.
+        // Driving readings are already GPS, so this is skipped for them.
+        if (locationDispatch?.planRulesEnabled == true &&
+            location.accuracy > planSnapshotAccuracyMeters) {
+          final snap = await locationManager.getGpsSnapshot();
+          if (_disposed) return;
+          if (snap != null &&
+              snap.accuracy <= planSnapshotAccuracyMeters &&
+              isFiniteLatLng(snap.latitude, snap.longitude)) {
+            toSend = snap;
+          }
+        }
+        _handleLocationUpdate(toSend);
       }
     });
   }

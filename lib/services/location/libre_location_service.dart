@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'location_service.dart';
 import 'location_update.dart';
 import 'location_service_config.dart';
+import 'plan_reading_level.dart';
 import 'package:grid_frontend/services/debug_log_service.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
 
@@ -172,6 +173,26 @@ class LibreLocationService implements LocationService {
     }
   }
 
+  /// One quick GPS reading for a plan upload ("GPS snapshot"), without
+  /// emitting it on the location stream. Returns null if no fix arrives
+  /// within [timeoutSeconds] (indoors, weak signal).
+  @override
+  Future<LocationUpdate?> getGpsSnapshot({int timeoutSeconds = 15}) async {
+    try {
+      final position = await libre.LibreLocation.getCurrentPosition(
+        accuracy: libre.Accuracy.high,
+        samples: 1,
+        timeout: timeoutSeconds,
+        maximumAge: 0,
+        persist: false,
+      ).timeout(Duration(seconds: timeoutSeconds + 3));
+      return _mapPositionToLocationUpdate(position);
+    } catch (e) {
+      print("GPS snapshot unavailable: $e");
+      return null;
+    }
+  }
+
   @override
   Future<LocationUpdate> getCurrentPosition() async {
     try {
@@ -276,6 +297,10 @@ class LibreLocationService implements LocationService {
 
   /// Maps a TrackingMode to the corresponding libre_location preset.
   libre.TrackingPreset _presetForMode(TrackingMode mode) {
+    // Plan rules on: the plan picks the preset (low for walking/still,
+    // high while driving), whatever Sharing mode is selected.
+    final planPreset = PlanReadingLevel.override;
+    if (planPreset != null) return planPreset;
     switch (mode) {
       case TrackingMode.batterySaver:
         return libre.TrackingPreset.low;

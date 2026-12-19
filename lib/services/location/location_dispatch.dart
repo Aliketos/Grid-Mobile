@@ -8,6 +8,7 @@ import '../../utilities/lat_lng_validation.dart';
 import '../sharing_state_notifier.dart';
 import 'location_service_config.dart';
 import 'location_update.dart';
+import 'plan_reading_level.dart';
 import 'plan_send_policy.dart';
 
 /// User-facing "Sharing mode" — maps to a `libre_location` preset plus a
@@ -87,7 +88,20 @@ class LocationDispatch {
   // comparisons; switched in Developer settings (pref 'plan_rules_enabled').
   // Listed in DEV_NOTES.md until it becomes the default.
   final PlanSendPolicy _plan = PlanSendPolicy();
+  final PlanDriveDetector _planDrive = PlanDriveDetector();
+  PlanActivity _planReported = PlanActivity.unknown;
+  DateTime? _planReportedAt;
+  LocationUpdate? _planPrevFix;
+  Timer? _planDriveTimer;
   bool _planRules = false;
+
+  /// Activity reports older than this count as unknown: the library only
+  /// reports changes, so an old "driving" may no longer be true.
+  static const _planReportFreshFor = Duration(minutes: 2);
+
+  /// A saved drive is resumed after an app restart if its last driving
+  /// evidence is this recent.
+  static const _planDriveResumeWithin = Duration(minutes: 10);
 
   /// Whether the plan's sending rules are active instead of Grid's.
   bool get planRulesEnabled => _planRules;
@@ -97,6 +111,130 @@ class LocationDispatch {
     _planRules = enabled;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('plan_rules_enabled', enabled);
+    if (enabled) {
+      _startPlanDriveTimer();
+      await _applyPlanPreset(
+          PlanReadingLevel.presetFor(driving: _planDrive.isDriving));
+    } else {
+      _planDriveTimer?.cancel();
+      _planDriveTimer = null;
+      // Hand the preset back to the Sharing mode.
+      PlanReadingLevel.override = null;
+      await _setPresetIfTracking(_mode.preset);
+    }
+  }
+
+  /// Hook for activity sources. Today: the location library (wired in
+  /// start()). Planned: Google's activity recognition on Android, which
+  /// detects driving far better than accelerometer heuristics. Any source
+  /// can call this; newer reports replace older ones.
+  void reportPlanActivity(PlanActivity activity, {DateTime? at}) {
+    _planReported = activity;
+    _planReportedAt = at ?? DateTime.now();
+  }
+
+  PlanActivity _freshPlanReport(DateTime now) {
+    final at = _planReportedAt;
+    if (at == null || now.difference(at) > _planReportFreshFor) {
+      return PlanActivity.unknown;
+    }
+    return _planReported;
+  }
+
+  /// Checks every 30 s whether a parked drive has ended, because a parked
+  /// phone may send no readings at all (GPS pauses when still).
+  void _startPlanDriveTimer() {
+    _planDriveTimer?.cancel();
+    _planDriveTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!_planRules) return;
+      _onPlanDriveEvent(_planDrive.tick(DateTime.now()));
+      // Keep the saved drive fresh so a restart mid-drive resumes GPS.
+      if (_planDrive.isDriving) unawaited(_savePlanDrive());
+    });
+  }
+
+  void _onPlanDriveEvent(PlanDriveEvent? event) {
+    if (event != null) {
+      print('[Plan] drive ${event.name}');
+      unawaited(_savePlanDrive());
+    }
+    final preset = PlanReadingLevel.presetFor(driving: _planDrive.isDriving);
+    if (preset != PlanReadingLevel.override) {
+      unawaited(_applyPlanPreset(preset));
+    }
+  }
+
+  Future<void> _savePlanDrive() async {
+    final prefs = await SharedPreferences.getInstance();
+    final since = _planDrive.drivingSince;
+    final evidence = _planDrive.lastEvidenceAt;
+    if (_planDrive.isDriving && since != null && evidence != null) {
+      await prefs.setInt('plan_drive_since', since.millisecondsSinceEpoch);
+      await prefs.setInt(
+          'plan_drive_evidence', evidence.millisecondsSinceEpoch);
+    } else {
+      await prefs.remove('plan_drive_since');
+      await prefs.remove('plan_drive_evidence');
+    }
+  }
+
+  void _restorePlanDrive(SharedPreferences prefs) {
+    final since = prefs.getInt('plan_drive_since');
+    final evidence = prefs.getInt('plan_drive_evidence');
+    if (since == null || evidence == null) return;
+    final evidenceAt = DateTime.fromMillisecondsSinceEpoch(evidence);
+    if (DateTime.now().difference(evidenceAt) > _planDriveResumeWithin) return;
+    _planDrive.restore(
+      since: DateTime.fromMillisecondsSinceEpoch(since),
+      lastEvidenceAt: evidenceAt,
+    );
+  }
+
+  /// Plan rules: update the drive state from this fix and switch the
+  /// reading level when it changes (GPS for the whole drive).
+  void _updatePlanPreset(LocationUpdate fix, DateTime now) {
+    final prev = _planPrevFix;
+    _planPrevFix = fix;
+    _onPlanDriveEvent(_planDrive.onFix(
+      reported: _freshPlanReport(now),
+      now: now,
+      speedMps: _planSpeed(prev, fix),
+      isMoving: fix.isMoving,
+    ));
+  }
+
+  /// GPS speed when the fix has one; otherwise the speed implied by the
+  /// last two fixes. Cell/Wi-Fi fixes rarely carry a speed, and their
+  /// error can fake one, so the implied speed only counts when the move
+  /// is bigger than both fixes' accuracy combined.
+  static double? _planSpeed(LocationUpdate? prev, LocationUpdate fix) {
+    if (fix.speed > 0) return fix.speed;
+    if (prev == null) return null;
+    final seconds =
+        fix.timestamp.difference(prev.timestamp).inMilliseconds / 1000.0;
+    if (seconds < 20 || seconds > 600) return null;
+    final meters = _haversineMeters(
+        prev.latitude, prev.longitude, fix.latitude, fix.longitude);
+    if (meters <= prev.accuracy + fix.accuracy) return null;
+    return meters / seconds;
+  }
+
+  Future<void> _applyPlanPreset(libre.TrackingPreset preset) async {
+    print('[Plan] reading level -> ${preset.name}');
+    PlanReadingLevel.override = preset;
+    await _setPresetIfTracking(preset);
+  }
+
+  /// setPreset starts tracking if it isn't running, so only call it while
+  /// tracking is already on (never before permission or while stopped).
+  static Future<void> _setPresetIfTracking(libre.TrackingPreset preset) async {
+    try {
+      if (await libre.LibreLocation.isTracking) {
+        await libre.LibreLocation.setPreset(preset);
+      }
+    } catch (_) {
+      // Plugin not ready; the override is applied when tracking starts.
+    }
   }
 
   // Fires once per successful post to rooms. UI (the sharing pill) listens
@@ -126,15 +264,27 @@ class LocationDispatch {
     final prefs = await SharedPreferences.getInstance();
     _mode = SharingModePref.fromPrefValue(prefs.getString('sharing_mode'));
     _planRules = prefs.getBool('plan_rules_enabled') ?? false;
+    if (_planRules) {
+      _restorePlanDrive(prefs);
+      _startPlanDriveTimer();
+      // Takes effect when tracking starts (LibreLocationService reads it).
+      PlanReadingLevel.override =
+          PlanReadingLevel.presetFor(driving: _planDrive.isDriving);
+    }
 
     _motionSub = libre.LibreLocation.onMotionChange.listen((p) {
       _plan.onMotionChanged(p.isMoving);
+      if (_planRules) {
+        _onPlanDriveEvent(
+            _planDrive.onMotion(isMoving: p.isMoving, now: DateTime.now()));
+      }
       if (!p.isMoving) {
         _justEnteredStill = true;
       }
     });
     _activitySub = libre.LibreLocation.onActivityChange.listen((e) {
       _activity = _mapActivity(e.activity);
+      reportPlanActivity(PlanDriveDetector.mapLibraryActivity(e.activity));
     });
   }
 
@@ -143,6 +293,8 @@ class LocationDispatch {
     _motionSub = null;
     await _activitySub?.cancel();
     _activitySub = null;
+    _planDriveTimer?.cancel();
+    _planDriveTimer = null;
     _started = false;
   }
 
@@ -160,6 +312,8 @@ class LocationDispatch {
     _mode = mode;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('sharing_mode', mode.prefValue);
+    // Plan rules pick the preset themselves; the mode is kept for later.
+    if (_planRules) return;
     try {
       await libre.LibreLocation.setPreset(mode.preset);
     } catch (_) {
@@ -183,7 +337,11 @@ class LocationDispatch {
     // anchored to the last *real* position (complements the send-path guard).
     if (!isFiniteLatLng(fix.latitude, fix.longitude)) return false;
 
-    if (_planRules) return _plan.shouldPost(fix, DateTime.now());
+    if (_planRules) {
+      final now = DateTime.now();
+      _updatePlanPreset(fix, now);
+      return _plan.shouldPost(fix, now);
+    }
 
     final now = DateTime.now();
     final last = _lastPostAt;

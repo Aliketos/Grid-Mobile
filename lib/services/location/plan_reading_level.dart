@@ -1,0 +1,166 @@
+import 'package:libre_location/libre_location.dart' as libre;
+
+import 'plan_send_policy.dart';
+
+/// Which location-library preset the plan wants right now.
+///
+/// null = plan rules are off; Grid's Sharing mode picks the preset.
+/// [LibreLocationService] checks this whenever it (re)applies a preset, so
+/// Grid's normal preset pushes (app start, foreground/background changes)
+/// can't undo the plan's choice.
+class PlanReadingLevel {
+  PlanReadingLevel._();
+  static libre.TrackingPreset? override;
+
+  /// Plan doc: real GPS for the whole drive, cell/Wi-Fi otherwise.
+  static libre.TrackingPreset presetFor({required bool driving}) =>
+      driving ? libre.TrackingPreset.high : libre.TrackingPreset.low;
+}
+
+enum PlanDriveEvent { started, ended }
+
+/// Decides when a drive starts and ends. GPS (the `high` preset) stays on
+/// for the whole drive; trip recording will use the same events.
+///
+/// Starts on driving evidence: a FRESH activity report of driving (the
+/// caller passes `unknown` for reports older than ~2 minutes, because the
+/// library only reports changes), or GPS speed of about 15 mph or more.
+///
+/// Ends only on real evidence the drive is over:
+/// - parked: motion sensors say not moving for [parkedAfter] (5 min), or
+/// - walked away: walking reported AND a known speed under
+///   [walkingMaxSpeedMps] (about 5 mph) for [walkAwayAfter] (2 min).
+///
+/// Slow speed alone (traffic, red lights, parking lots) never ends a drive.
+/// A reading without a speed can't confirm walking.
+class PlanDriveDetector {
+  PlanDriveDetector({
+    this.parkedAfter = const Duration(minutes: 5),
+    this.walkAwayAfter = const Duration(minutes: 2),
+    this.walkingMaxSpeedMps = 2.2,
+    this.drivingSpeedMps = 6.7, // about 15 mph
+  });
+
+  final Duration parkedAfter;
+  final double drivingSpeedMps;
+  final Duration walkAwayAfter;
+  final double walkingMaxSpeedMps;
+
+  bool _driving = false;
+  DateTime? _drivingSince;
+  DateTime? _lastEvidenceAt;
+  DateTime? _stillSince;
+  DateTime? _walkingSince;
+
+  bool get isDriving => _driving;
+  DateTime? get drivingSince => _drivingSince;
+
+  /// Last time there was driving evidence (for restoring after a restart).
+  DateTime? get lastEvidenceAt => _lastEvidenceAt;
+
+  /// Resume a drive that was in progress before the app restarted.
+  void restore({required DateTime since, required DateTime lastEvidenceAt}) {
+    _driving = true;
+    _drivingSince = since;
+    _lastEvidenceAt = lastEvidenceAt;
+    _stillSince = null;
+    _walkingSince = null;
+  }
+
+  /// Call for every location reading. Returns an event if the state changed.
+  PlanDriveEvent? onFix({
+    required PlanActivity reported,
+    required DateTime now,
+    double? speedMps,
+    bool? isMoving,
+  }) {
+    // Only fresh reports and speed count. No "last known activity" memory
+    // here: a stale "driving" could otherwise keep a parked drive alive.
+    final fastEnough = speedMps != null && speedMps >= drivingSpeedMps;
+    final evidence = reported == PlanActivity.driving || fastEnough;
+
+    if (!_driving) {
+      if (!evidence) return null;
+      _driving = true;
+      _drivingSince = now;
+      _lastEvidenceAt = now;
+      _stillSince = null;
+      _walkingSince = null;
+      return PlanDriveEvent.started;
+    }
+
+    if (evidence) {
+      _lastEvidenceAt = now;
+      _stillSince = null;
+      _walkingSince = null;
+      return null;
+    }
+
+    // Parked check: motion sensors say not moving.
+    if (isMoving == false) {
+      _stillSince ??= now;
+    } else if (isMoving == true) {
+      _stillSince = null;
+    }
+
+    // Walked away: walking AND a known, walking-pace speed.
+    final walkingNow = reported == PlanActivity.walking &&
+        isMoving != false &&
+        speedMps != null &&
+        speedMps < walkingMaxSpeedMps;
+    if (walkingNow) {
+      _walkingSince ??= now;
+    } else {
+      _walkingSince = null;
+    }
+
+    return _checkEnd(now);
+  }
+
+  /// Call when the motion sensors change state. Stopping starts the parked
+  /// clock even though no more readings may arrive (GPS pauses when still).
+  PlanDriveEvent? onMotion({required bool isMoving, required DateTime now}) {
+    if (!_driving) return null;
+    if (isMoving) {
+      _stillSince = null;
+      return null;
+    }
+    _stillSince ??= now;
+    return _checkEnd(now);
+  }
+
+  /// Call periodically (e.g. every 30 s) while driving, so a parked phone
+  /// that sends no readings still ends the drive on time.
+  PlanDriveEvent? tick(DateTime now) => _driving ? _checkEnd(now) : null;
+
+  PlanDriveEvent? _checkEnd(DateTime now) {
+    final still = _stillSince;
+    final walking = _walkingSince;
+    final parked = still != null && now.difference(still) >= parkedAfter;
+    final walkedAway =
+        walking != null && now.difference(walking) >= walkAwayAfter;
+    if (!parked && !walkedAway) return null;
+    _driving = false;
+    _drivingSince = null;
+    _stillSince = null;
+    _walkingSince = null;
+    return PlanDriveEvent.ended;
+  }
+
+  /// Maps the location library's activity names onto the plan's buckets.
+  static PlanActivity mapLibraryActivity(String? activity) {
+    switch (activity) {
+      case 'still':
+        return PlanActivity.still;
+      case 'walking':
+      case 'on_foot':
+      case 'running':
+        return PlanActivity.walking;
+      case 'in_vehicle':
+      case 'on_bicycle': // the plan treats cycling like driving
+        return PlanActivity.driving;
+      default:
+        return PlanActivity.unknown;
+    }
+  }
+}

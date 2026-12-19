@@ -14,7 +14,10 @@ Keep this list current whenever a temporary or debug-only change is made.
   and never commit it.
 
 - **"Use plan sending rules (experimental)" switch** (Developer settings; pref
-  `plan_rules_enabled`; `lib/services/location/plan_send_policy.dart`). Off by default so
+  `plan_rules_enabled`; `plan_send_policy.dart`, `plan_reading_level.dart`). When on, it also
+  picks the GPS level (library `low` preset for walking/still, `high` for the whole drive: a drive
+  ends only after 5 min parked or 2 min of confirmed walking) and takes a
+  GPS snapshot for uploads whose reading is worse than 20 m. Off by default so
   Grid's Sharing modes stay the battery baseline. Available in all builds (behind the hidden
   Developer Tools) so it can be battery-tested in a release build. Remove the switch and make
   the plan the default once it's proven.
