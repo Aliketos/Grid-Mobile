@@ -357,26 +357,11 @@ Future<void> _boot() async {
           value: UserDeviceStatusCache.instance,
         ),
 
-        // Provide the RoomService
-        ProxyProvider<LocationManager, RoomService>(
-          update: (context, locationManager, previousRoomService) {
-            final rs = previousRoomService ?? RoomService(
-              client,
-              context.read<UserService>(),
-              userRepository,
-              userKeysRepository,
-              roomRepository,
-              locationRepository,
-              locationHistoryRepository,
-              sharingPreferencesRepository,
-              locationManager,
-              roomLocationHistoryRepository: roomLocationHistoryRepository,
-            );
-            rs.locationDispatch = locationDispatch;
-            return rs;
-          },
-          dispose: (_, rs) => rs.dispose(),
-        ),
+        // Provide the RoomService: the same one SyncManager and
+        // MessageProcessor use. (A second instance here used to listen to
+        // the location stream too, so every reading was judged twice and
+        // every location, trip and drive change was sent twice.)
+        Provider<RoomService>.value(value: roomService),
       ],
       child: MultiBlocProvider(
         providers: [

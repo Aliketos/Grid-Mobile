@@ -59,6 +59,16 @@ Keep this list current whenever a temporary or debug-only change is made.
     detector ignores a 15+ mph speed unless the position moved to match (`speedConfirmed` in
     `plan_reading_level.dart`), so this no longer starts a drive or keeps one alive.
     Unconfirmed 15+ mph triggers one quick GPS reading (at most every 5 min) to confirm.
+  - **Emulator artifact after a GPX route ends**: the emulator keeps reporting the last
+    position with speed ~10 m/s and isMoving=true about every 56 s (`HeadlessTask` lines).
+    The speed check ignores the speed (no matching move), but with the app killed
+    isMoving=true keeps resetting the parked clock, so the drive never ends. Real phones don't
+    do this. Fix on the emulator: send one fixed point with Extended controls > Location >
+    Set location; that clears it and the drive ends 10 min later.
+  - Fixed: `main.dart` created two RoomService objects (one for SyncManager, one in the
+    Provider), both listening to locations, so every reading was judged twice (the second
+    `[Plan] reading` line with `moved=0 m in 0 s`) and locations, trips and drive changes
+    were sent twice. Now there is one.
   - **Debug-only log line per reading** (`PlanEngine.onFix`, behind `kDebugMode`):
     `[Plan] reading speed=13.4 m/s moved=180 m in 15 s, confirmed=yes, driving=no`. Also
     `[Plan] unconfirmed driving speed: taking a quick GPS reading`. Not in release builds.
