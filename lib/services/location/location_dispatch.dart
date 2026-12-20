@@ -105,6 +105,26 @@ class LocationDispatch {
   /// Whether the plan's sending rules are active instead of Grid's.
   bool get planRulesEnabled => _planRules;
 
+  /// Plan rules: whether this phone is on a drive (sent as `driving` in
+  /// location messages for the car badge). Null with plan rules off.
+  bool? get planDriving => _planRules ? _engine.isDriving : null;
+
+  final _driveMoments = StreamController<PlanDriveEvent>.broadcast();
+
+  /// A drive started or ended with no reading in hand (the parked timer,
+  /// a motion change). RoomService fetches a reading and sends it right
+  /// away, then calls [notePlanSend]. A change on a reading is sent through
+  /// [shouldPost] as usual.
+  Stream<PlanDriveEvent> get driveMoments => _driveMoments.stream;
+
+  /// Records a send made for a [driveMoments] event, so the 15-minute rule
+  /// counts from it.
+  void notePlanSend(LocationUpdate fix) {
+    if (!_planRules) return;
+    _engine.recordSent(fix, DateTime.now());
+    unawaited(_savePlan());
+  }
+
   /// Turns the plan's sending rules on or off, and remembers the choice.
   Future<void> setPlanRules(bool enabled) async {
     _planRules = enabled;
@@ -174,6 +194,9 @@ class LocationDispatch {
     }
     unawaited(_savePlan());
     if (event != null || fix != null) _recordTrip(event, fix);
+    if (event != null && fix == null && !_driveMoments.isClosed) {
+      _driveMoments.add(event);
+    }
   }
 
   // Trip recording runs one step at a time, in reading order.
@@ -289,6 +312,7 @@ class LocationDispatch {
 
   void dispose() {
     _broadcastController.close();
+    _driveMoments.close();
   }
 
   SharingMode get mode => _mode;

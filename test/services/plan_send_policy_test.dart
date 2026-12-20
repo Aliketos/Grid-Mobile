@@ -50,6 +50,37 @@ void main() {
       expect(p.shouldPost(_fix(40.75, -73.98), _t0), isTrue);
     });
 
+    test('during a drive the 15-min update goes out without a move', () {
+      final p = PlanSendPolicy();
+      p.shouldPost(_fix(_north(0), -73.98), _t0);
+      // Stuck in traffic: same spot, not moving.
+      final stuck = _fix(_north(0), -73.98, moving: false, speed: 0);
+      expect(
+          p.shouldPost(stuck, _t0.add(const Duration(minutes: 13, seconds: 59)),
+              driving: true),
+          isFalse);
+      expect(p.shouldPost(stuck, _t0.add(const Duration(minutes: 14)),
+              driving: true),
+          isTrue);
+      // And again 14 min after that one, still stuck.
+      expect(p.shouldPost(stuck, _t0.add(const Duration(minutes: 27)),
+              driving: true),
+          isFalse);
+      expect(p.shouldPost(stuck, _t0.add(const Duration(minutes: 28)),
+              driving: true),
+          isTrue);
+    });
+
+    test('outside a drive, the same standstill sends nothing', () {
+      final p = PlanSendPolicy();
+      p.shouldPost(_fix(_north(0), -73.98), _t0);
+      final still = _fix(_north(0), -73.98, moving: false, speed: 0);
+      for (var min = 14; min <= 60; min++) {
+        expect(p.shouldPost(still, _t0.add(Duration(minutes: min))), isFalse,
+            reason: 'minute $min');
+      }
+    });
+
     test('never sends just because time passed while still', () {
       final p = PlanSendPolicy();
       p.shouldPost(_fix(40.75, -73.98), _t0);

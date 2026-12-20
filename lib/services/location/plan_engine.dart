@@ -22,7 +22,10 @@ class PlanDecision {
   /// Reading level the phone should be on now.
   final libre.TrackingPreset preset;
 
-  /// Set when a drive started or ended on this reading.
+  /// Set when a drive started or ended on this reading. On a reading
+  /// ([PlanEngine.onFix]) that reading is always sent ([post]). From
+  /// [PlanEngine.onMotion] or [PlanEngine.tick] there is no reading, so the
+  /// app fetches one and sends it (see [LocationDispatch.driveMoments]).
   final PlanDriveEvent? driveEvent;
 }
 
@@ -91,9 +94,26 @@ class PlanEngine {
           isMoving: fix.isMoving,
         ) ??
         silenceEvent;
-    final post = policy.shouldPost(fix, now);
+    // Drive start and end are important moments: send right away, so
+    // viewers see the car badge appear and go (the message carries
+    // `driving`).
+    final bool post;
+    if (event != null) {
+      policy.recordSent(fix, now);
+      post = true;
+    } else {
+      post = policy.shouldPost(fix, now, driving: drive.isDriving);
+    }
     return PlanDecision(post: post, preset: preset, driveEvent: event);
   }
+
+  /// Whether this phone is on a drive now (sent as `driving`).
+  bool get isDriving => drive.isDriving;
+
+  /// A send made outside [onFix] (the drive-moment send after [onMotion] or
+  /// [tick] changed the drive with no reading in hand).
+  void recordSent(LocationUpdate fix, DateTime now) =>
+      policy.recordSent(fix, now);
 
   PlanDecision onMotion(bool isMoving, DateTime now) {
     policy.onMotionChanged(isMoving);

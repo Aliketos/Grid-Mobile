@@ -70,7 +70,8 @@ Key decisions (don't relitigate):
   library not edited). The 15-min send rule has 1 min slack (sends from 14 min).
 
 ## Build order
-Done: trip recording + stats, drive trail after a drive (15 min), weekly driving reports.
-Next: car badge on pins + instant update on drive start, battery moments, driver live stream
+Done: trip recording + stats, drive trail after a drive (15 min), weekly driving reports,
+car badge on pins + instant update on drive start/end.
+Next: battery moments, driver live stream
 + Locate (also brings the live trail), nightly sync / 48 h server, own server, Google activity
 recognition on Android (`reportPlanActivity`), remove unused `lib/widgets/user_map_marker.dart`.

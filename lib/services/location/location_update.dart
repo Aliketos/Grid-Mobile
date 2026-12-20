@@ -18,6 +18,11 @@ class LocationUpdate {
   /// unknown.
   final bool? isCharging;
 
+  /// Plan rules only: whether this phone was on a drive when the reading
+  /// was sent. Goes out as `driving` in the location message so viewers
+  /// can show the car badge. Null when plan rules are off (unknown).
+  final bool? driving;
+
   const LocationUpdate({
     required this.latitude,
     required this.longitude,
@@ -29,6 +34,7 @@ class LocationUpdate {
     required this.isMoving,
     this.batteryLevel,
     this.isCharging,
+    this.driving,
   });
 
   /// Create a LocationUpdate from a map (for serialization).
@@ -46,6 +52,7 @@ class LocationUpdate {
       isMoving: map['isMoving'] as bool? ?? false,
       batteryLevel: (map['batteryLevel'] as num?)?.toDouble(),
       isCharging: map['isCharging'] as bool?,
+      driving: map['driving'] as bool?,
     );
   }
 
@@ -62,6 +69,7 @@ class LocationUpdate {
       'isMoving': isMoving,
       if (batteryLevel != null) 'batteryLevel': batteryLevel,
       if (isCharging != null) 'isCharging': isCharging,
+      if (driving != null) 'driving': driving,
     };
   }
 
@@ -76,6 +84,7 @@ class LocationUpdate {
     bool? isMoving,
     double? batteryLevel,
     bool? isCharging,
+    bool? driving,
   }) {
     return LocationUpdate(
       latitude: latitude ?? this.latitude,
@@ -88,6 +97,7 @@ class LocationUpdate {
       isMoving: isMoving ?? this.isMoving,
       batteryLevel: batteryLevel ?? this.batteryLevel,
       isCharging: isCharging ?? this.isCharging,
+      driving: driving ?? this.driving,
     );
   }
 

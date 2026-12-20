@@ -193,4 +193,113 @@ void main() {
       expect(high.notification?.title, 'T');
     });
   });
+
+  group('Drive start and end send right away', () {
+    test('drive start and drive end readings are always sent', () {
+      final engine = PlanEngine();
+      final sentAt = <DateTime>[];
+      final events = <PlanDriveEvent, DateTime>{};
+      for (final f in _killedDrive()) {
+        final d = engine.onFix(f, f.timestamp);
+        if (d.post) sentAt.add(f.timestamp);
+        if (d.driveEvent != null) events[d.driveEvent!] = f.timestamp;
+      }
+      final start = events[PlanDriveEvent.started]!;
+      final end = events[PlanDriveEvent.ended]!;
+      expect(sentAt, containsAll([start, end]));
+      // Neither could go out under the regular rule: the start is 2 min
+      // after the first send, and the end is a parked reading (the 15-min
+      // rule needs a real move).
+      expect(start.difference(_t0), const Duration(minutes: 2));
+      final endFix = _killedDrive().firstWhere((f) => f.timestamp == end);
+      expect(endFix.isMoving, isFalse);
+      final plain = PlanSendPolicy()..recordSent(_fix(0, _t0), _t0);
+      expect(plain.shouldPost(endFix, end), isFalse);
+    });
+
+    test('a standstill in traffic mid-drive still sends every 15 min', () {
+      final engine = PlanEngine();
+      final sent = <DateTime>[];
+      var t = _t0;
+      var pos = 0.0;
+      void read({required bool moving}) {
+        if (moving) pos += 13 * 15;
+        final d = engine.onFix(
+            _fix(pos, t, speed: moving ? 13 : 0, moving: moving), t);
+        if (d.post) sent.add(t);
+        t = t.add(const Duration(seconds: 15));
+      }
+
+      // Drive starts on the first reading (sent), then stop-and-go: every
+      // 4 min, 3.5 min stopped and 30 s moving. Readings at minutes
+      // 14, 28, 42 all fall in a stop, so actuallyMoved is false there.
+      for (var cycle = 0; cycle < 12; cycle++) {
+        for (var i = 0; i < 2; i++) {
+          read(moving: true);
+        }
+        for (var i = 0; i < 14; i++) {
+          read(moving: false);
+        }
+      }
+      expect(engine.isDriving, isTrue, reason: 'stops are under 5 min');
+      expect(sent.first, _t0);
+      for (var i = 1; i < sent.length; i++) {
+        final gap = sent[i].difference(sent[i - 1]);
+        expect(gap, lessThanOrEqualTo(const Duration(minutes: 15)),
+            reason: 'gap before ${sent[i]}');
+      }
+      expect(sent.last.difference(_t0),
+          greaterThanOrEqualTo(const Duration(minutes: 42)));
+    });
+
+    test('isDriving follows the drive (sent as the driving flag)', () {
+      final engine = PlanEngine();
+      expect(engine.isDriving, isFalse);
+      bool? drivingAtStart, drivingAtEnd;
+      for (final f in _killedDrive()) {
+        final d = engine.onFix(f, f.timestamp);
+        if (d.driveEvent == PlanDriveEvent.started) {
+          drivingAtStart = engine.isDriving;
+        }
+        if (d.driveEvent == PlanDriveEvent.ended) {
+          drivingAtEnd = engine.isDriving;
+        }
+      }
+      expect(drivingAtStart, isTrue);
+      expect(drivingAtEnd, isFalse);
+    });
+
+    test('the 15-minute timer counts from a drive-change send', () {
+      final engine = PlanEngine();
+      engine.onFix(_fix(0, _t0), _t0); // first send
+      final start = _t0.add(const Duration(minutes: 10));
+      final d = engine.onFix(_fix(0, start, speed: 13, moving: true), start);
+      expect(d.driveEvent, PlanDriveEvent.started);
+      expect(d.post, isTrue);
+      // 14 min after the first send but only 4 after the drive start.
+      final t = _t0.add(const Duration(minutes: 14));
+      expect(engine.onFix(_fix(3000, t, speed: 13, moving: true), t).post,
+          isFalse);
+      final t2 = start.add(const Duration(minutes: 14));
+      expect(engine.onFix(_fix(9000, t2, speed: 13, moving: true), t2).post,
+          isTrue);
+    });
+
+    test('a drive end with no reading (timer) is left to the app to send',
+        () {
+      final engine = PlanEngine();
+      engine.onFix(_fix(0, _t0, speed: 13, moving: true), _t0);
+      final parked = _t0.add(const Duration(seconds: 15));
+      engine.onFix(_fix(200, parked), parked);
+      final d = engine.tick(parked.add(const Duration(minutes: 6)));
+      expect(d.driveEvent, PlanDriveEvent.ended);
+      expect(d.post, isFalse);
+      expect(engine.isDriving, isFalse);
+      // The app's send is recorded so the 15-minute rule counts from it.
+      final sent = parked.add(const Duration(minutes: 6));
+      engine.recordSent(_fix(200, sent), sent);
+      final t = sent.add(const Duration(minutes: 10));
+      expect(engine.onFix(_fix(900, t, moving: true), t).post, isFalse);
+    });
+  });
 }

@@ -68,12 +68,14 @@ With nobody looking, a phone uploads a small “latest location” at most every
 
 | What | When | Contents |
 | --- | --- | --- |
-| Latest location | Every 15 min (sent from 14 min on), only if actuallyMoved | Position, time, accuracy, activity, battery |
+| Latest location | Every 15 min (sent from 14 min on), only if actuallyMoved; during a drive, even without a move | Position, time, accuracy, activity, battery |
 | Important moment | Immediately | Latest location + the event |
 | History batch | Nightly sync (around 2 am), as ONE encrypted message per room | All detailed readings since the last batch (trips, path) |
 | Still | Nothing | No periodic “still here” messages |
 
 **1 minute of slack.** A latest location may go out from 14 minutes after the last one. Readings don’t land on exact minutes; without the slack, a reading at 14:58 would be skipped and the next chance would be one reading later, turning 15 minutes into 30.
+
+**During a drive, no move needed.** While a drive is on (`driving: true`), the 15-minute latest location goes out even if the phone hasn't actually moved (a long standstill in traffic), so viewers' car badge, which drops after 20 minutes without a message, stays on for the whole drive. Outside drives the moved-only rule stays.
 
 **GPS snapshot for uploads.** Every latest-location upload and every important moment (stopping, arriving, leaving, low battery) uses one quick GPS reading, so the pin lands on the right sidewalk instead of 20–100 m off.
 
@@ -87,6 +89,7 @@ Cost: GPS runs about 2–10 s per 15 min (about 1% of the time), a small fractio
 **Important moments** (sent immediately, with a visible notification where it matters):
 
 - Trip started and trip ended (includes the driving flag, so viewers know who is driving)
+  - Built: every location message carries `driving: true/false` while plan rules are on. The reading where a drive starts or ends is always sent. When the change is noticed without a reading in hand (the parked timer, a motion change), the app takes a quick GPS reading (or uses the last one if under 10 min old) and sends it. A change in the flag is sent even when the phone moved less than 10 m. The 15-minute timer counts from these sends.
 - Arriving at or leaving a saved place (geofences run on the phone)
 - Low Power Mode (iPhone) or Battery Saver (Android) turned on: send location right away, with the alert “Sarah turned on Battery Saver — location may be limited.” Android’s Battery Saver stops location whenever the screen is off, so this captures a good last location first.
 - Low battery: one final update at 10% or below
@@ -173,7 +176,7 @@ The weekly card shows **Drives #**, **Total mi #** and **Top speed #**, all comp
 
 **Path display for viewers**
 
-- A car icon on the marker while driving.
+- A car icon on the marker while driving. Built: shown while the person’s latest location message says `driving: true` and is at most 20 minutes old (a driver sends at least every 15 minutes for the whole drive, moving or not, and the drive end goes out right away, so an older one means the phone went quiet). A late-processed older message never replaces a newer one.
 - The icon animates along the path between points, one point behind.
 - Animate only when points are ≤ 60 s apart; larger gaps jump to the newest point and draw a static line.
 
@@ -328,7 +331,7 @@ Grid already has: activity-aware sending, a final update on stop, cruise mode, G
 | Viewing lease and Locate messages | `lib/services/room_service.dart`, `lib/services/message_processor.dart` |
 | Locate push handling | `lib/services/push/` |
 | Trip detection, recording, stats | New service (to be created) |
-| Car and battery badges on pins | `lib/screens/map/native_user_markers.dart` (already built, waiting for data) |
+| Car and battery badges on pins | `lib/screens/map/native_user_markers.dart` (car badge wired: `driving` flag via `UserDeviceStatusCache`; battery badge waiting for data) |
 
 ## Parked features and open decisions
 

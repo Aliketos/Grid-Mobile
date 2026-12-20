@@ -24,6 +24,7 @@ import 'location_manager.dart';
 import 'location/location_dispatch.dart';
 import 'location/location_update.dart';
 import 'location/plan_send_policy.dart' show planSnapshotAccuracyMeters;
+import 'location/plan_reading_level.dart' show PlanDriveEvent;
 import 'package:grid_frontend/utilities/lat_lng_validation.dart';
 import 'linked_agent_service.dart';
 import 'location/location_sharing_guard.dart';
@@ -64,10 +65,20 @@ class RoomService {
   /// posts. Settable so existing wiring in `main.dart` (which constructs
   /// `RoomService` before `LocationDispatch`) doesn't need a giant
   /// constructor refactor — bootstrap sets this once at app boot.
-  LocationDispatch? locationDispatch;
+  LocationDispatch? get locationDispatch => _locationDispatch;
+  set locationDispatch(LocationDispatch? d) {
+    if (identical(d, _locationDispatch)) return;
+    _locationDispatch = d;
+    _driveMomentSub?.cancel();
+    _driveMomentSub = d?.driveMoments.listen((_) => _sendDriveMoment());
+  }
+
+  LocationDispatch? _locationDispatch;
+  late final LocationManager _locationManager;
 
   StreamSubscription<LocationUpdate>? _locationStreamSub;
   StreamSubscription<Trip>? _tripSub;
+  StreamSubscription<PlanDriveEvent>? _driveMomentSub;
   Timer? _agentRetryTimer;
   bool _disposed = false;
   bool get isDisposed => _disposed;
@@ -100,6 +111,7 @@ class RoomService {
       );
     });
     // Subscribe to location updates
+    _locationManager = locationManager;
     _locationStreamSub = locationManager.locationStream.listen((location) async {
       if (_disposed) return;
       // Always keep `_currentLocation` warm — it's read by callers like
@@ -126,9 +138,38 @@ class RoomService {
             toSend = snap;
           }
         }
-        _handleLocationUpdate(toSend);
+        _handleLocationUpdate(
+            toSend.copyWith(driving: locationDispatch?.planDriving));
       }
     });
+  }
+
+  /// A drive started or ended with no reading in hand (see
+  /// [LocationDispatch.driveMoments]): send one now so viewers see the car
+  /// badge appear or go right away. Prefers a sharp GPS reading; falls back
+  /// to the last reading if it's recent.
+  Future<void> _sendDriveMoment() async {
+    final dispatch = locationDispatch;
+    if (_disposed || dispatch == null || dispatch.isPaused) return;
+    var fix = await _locationManager.getGpsSnapshot();
+    if (_disposed) return;
+    if (fix == null || !isFiniteLatLng(fix.latitude, fix.longitude)) {
+      final last = _currentLocation;
+      if (last == null ||
+          DateTime.now().difference(last.timestamp) >
+              const Duration(minutes: 10)) {
+        print('[Plan] drive change not sent: no recent reading');
+        return;
+      }
+      fix = last;
+    }
+    if (!await sharingGuard.allows(fix) || _disposed || dispatch.isPaused) {
+      return;
+    }
+    fix = fix.copyWith(driving: dispatch.planDriving);
+    dispatch.notePlanSend(fix);
+    print('[Plan] sending drive change (driving: ${fix.driving})');
+    _handleLocationUpdate(fix);
   }
 
   void dispose() {
@@ -138,6 +179,8 @@ class RoomService {
     _locationStreamSub = null;
     _tripSub?.cancel();
     _tripSub = null;
+    _driveMomentSub?.cancel();
+    _driveMomentSub = null;
     _locationUpdateTimer?.cancel();
     _locationUpdateTimer = null;
     _pendingLocation = null;
@@ -891,7 +934,10 @@ class RoomService {
 
         // The dispatcher already throttles agent updates. Preserve its
         // stationary heartbeats so capture time stays useful to the agent.
-        if (distance < 10 && !isAgentRoom(room)) {
+        // A change in the driving flag always goes out (car badge on/off).
+        if (distance < 10 &&
+            !isAgentRoom(room) &&
+            lastLocation.driving == location.driving) {
           print("⚠️  Skipping - only moved ${distance.toStringAsFixed(1)}m (threshold: 10m)");
           return false;
         }
@@ -924,6 +970,8 @@ class RoomService {
           'accuracy': accuracy,
           'speed': location.speed,
           'heading': location.heading,
+          // Plan rules: on a drive (viewers show the car badge).
+          if (location.driving != null) 'driving': location.driving,
         };
         if (location.batteryLevel != null) {
           eventContent['battery'] = <String, dynamic>{

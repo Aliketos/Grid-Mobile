@@ -25,9 +25,20 @@ class UserDeviceStatusCache extends ChangeNotifier {
   DeviceStatus? statusFor(String userId) => _byUser[userId];
 
   void update(String userId, DeviceStatus status) {
+    // Messages can be processed out of order (sync catching up): never let
+    // an older message replace a newer one.
+    final current = _byUser[userId];
+    final sentNew = status.sentAt, sentOld = current?.sentAt;
+    if (sentNew != null && sentOld != null && sentNew.isBefore(sentOld)) {
+      return;
+    }
     _byUser[userId] = status;
     notifyListeners();
   }
+
+  /// Whether to show the car badge on [userId]'s pin at [now].
+  bool isDriving(String userId, DateTime now) =>
+      _byUser[userId]?.isDrivingAt(now) ?? false;
 
   void clear() {
     _byUser.clear();
@@ -42,8 +53,17 @@ class DeviceStatus {
     this.accuracy,
     this.batteryLevel,
     this.isCharging,
+    this.driving,
+    this.sentAt,
     required this.updatedAt,
   });
+
+  /// A "driving" message stops counting after this long with no newer
+  /// message: a driver sends at least every 15 minutes for the whole drive
+  /// (moving or not), and
+  /// the drive end goes out right away, so an older one means the phone
+  /// went quiet (dead battery, no signal) and the badge would mislead.
+  static const drivingFreshFor = Duration(minutes: 20);
 
   /// Speed in meters per second. Null when not known.
   final double? speed;
@@ -61,6 +81,17 @@ class DeviceStatus {
   /// True if the sender's device was plugged in at the time of the fix.
   /// Null when unknown.
   final bool? isCharging;
+
+  /// Sender was on a drive (plan rules). Null when the sender didn't say.
+  final bool? driving;
+
+  /// When the message was sent (server time). Null when unknown.
+  final DateTime? sentAt;
+
+  /// Show the car badge: the latest message says driving and is recent.
+  bool isDrivingAt(DateTime now) =>
+      driving == true &&
+      now.difference(sentAt ?? updatedAt) <= drivingFreshFor;
 
   /// Server-decided time at which we received this status. Used by the
   /// UI to decide whether to show the value or grey it out.

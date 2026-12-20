@@ -9,6 +9,23 @@ void main() {
   });
 
   group('parseLocationMessage', () {
+    test('reads the driving flag (car badge)', () {
+      Map<String, dynamic> msg(Object? driving) => {
+            'content': {
+              'msgtype': 'm.location',
+              'geo_uri': 'geo:40.7128,-74.0060',
+              if (driving != null) 'driving': driving,
+            },
+          };
+      expect(parser.parseLocationMessage(msg(true))!.driving, isTrue);
+      expect(parser.parseLocationMessage(msg(false))!.driving, isFalse);
+      expect(parser.parseLocationMessage(msg(null))!.driving, isNull);
+      // Anything but a real true/false is ignored, the location still counts.
+      final odd = parser.parseLocationMessage(msg('yes'));
+      expect(odd, isNotNull);
+      expect(odd!.driving, isNull);
+    });
+
     test('parses valid location message', () {
       final result = parser.parseLocationMessage({
         'content': {

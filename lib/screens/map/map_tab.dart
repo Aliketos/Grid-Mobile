@@ -42,6 +42,7 @@ import 'package:grid_frontend/services/sharing_state_notifier.dart';
 import 'package:grid_frontend/services/subscription_service.dart';
 import 'package:grid_frontend/services/sync_manager.dart';
 import 'package:grid_frontend/services/user_service.dart';
+import 'package:grid_frontend/services/user_device_status_cache.dart';
 import 'package:grid_frontend/styles/grid_colors.dart';
 import 'package:grid_frontend/styles/tokens.dart';
 import 'package:grid_frontend/utilities/lat_lng_validation.dart';
@@ -228,6 +229,8 @@ class _MapTabState extends State<MapTab>
     // this notifier. We only need the pulse — the int value itself
     // doesn't matter.
     MapCameraSignals.resetRequested.addListener(_onResetSignal);
+    // Car badges follow each person's latest `driving` flag.
+    UserDeviceStatusCache.instance.addListener(_onDeviceStatusChanged);
 
     // Inline contact profile sheet — rendered as part of the map's
     // own Stack rather than as a modal route so the map remains
@@ -643,6 +646,7 @@ class _MapTabState extends State<MapTab>
     _animationController?.dispose();
     _mapMoveTimer?.cancel();
     MapCameraSignals.resetRequested.removeListener(_onResetSignal);
+    UserDeviceStatusCache.instance.removeListener(_onDeviceStatusChanged);
     HomeLocationSignals.changed.removeListener(_onHomeLocationSignal);
     ContactSheetController.instance.removeListener(_onSheetChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -1358,6 +1362,10 @@ class _MapTabState extends State<MapTab>
     }
   }
 
+  void _onDeviceStatusChanged() {
+    if (mounted) _syncNativeMarkers();
+  }
+
   /// Push the latest contact locations, selection and avatars to the
   /// in-map pins. Cheap to call often: pins are only repainted when their
   /// look changes.
@@ -1402,6 +1410,8 @@ class _MapTabState extends State<MapTab>
           : colors.text3;
     }
 
+    final statuses = UserDeviceStatusCache.instance;
+    final now = DateTime.now();
     markers.sync(
       List<UserLocation>.of(mapState.userLocations),
       (loc) => UserPinSpec(
@@ -1414,6 +1424,7 @@ class _MapTabState extends State<MapTab>
         avatarBytes: avatars.getAvatar(loc.userId),
         avatarVersion:
             avatars.getLastUpdated(loc.userId)?.millisecondsSinceEpoch ?? 0,
+        isDriving: statuses.isDriving(loc.userId, now),
       ),
       PinPalette(
         pinFill: dark ? colors.surface : Colors.white,

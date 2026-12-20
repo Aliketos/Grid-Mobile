@@ -199,11 +199,12 @@ Future<(LocationUpdate?, Trip?)> _applyPlanRules(LocationUpdate fix) async {
     trip = await _recordTrip(prefs, event, fix);
     await PlanHeadless.applyLevel(prefs, decision.preset);
     if (!decision.post) return (null, trip);
+    final driving = engine.isDriving;
     if (fix.accuracy > planSnapshotAccuracyMeters) {
       final snap = await _gpsSnapshot(fix);
-      if (snap != null) return (snap, trip);
+      if (snap != null) return (snap.copyWith(driving: driving), trip);
     }
-    return (fix, trip);
+    return (fix.copyWith(driving: driving), trip);
   } catch (e) {
     // Never lose a reading to a plan bug: fall back to Grid's behavior.
     print('[Plan/headless] rules failed, sending as before: $e');
@@ -399,19 +400,22 @@ Future<void> _processBackgroundLocationBody(
         if (joinedMembers.length > 1) {
           if (!isAgentRoom(room) && !await _checkSharingWindow(room, joinedMembers, _cachedClient!, userService)) continue;
 
+          // From `location`: the plan rules may have swapped in a sharper
+          // GPS reading and set the driving flag.
           await _sendLocationUpdate(
             room,
-            latitude,
-            longitude,
-            accuracy,
+            location.latitude,
+            location.longitude,
+            location.accuracy,
             location: location,
             agents: agents,
             users: userService,
-            capturedAt: timestamp,
-            speed: speed,
-            heading: heading,
-            batteryLevel: batteryLevel,
-            isCharging: isCharging,
+            capturedAt: location.timestamp,
+            speed: speed == null ? null : location.speed,
+            heading: heading == null ? null : location.heading,
+            batteryLevel: location.batteryLevel,
+            isCharging: location.isCharging,
+            driving: location.driving,
           );
         } else {
           print("Grid: Skipping room ${room.id} - insufficient members");
@@ -511,6 +515,7 @@ Future<bool> _sendLocationUpdate(
   double? heading,
   double? batteryLevel,
   bool? isCharging,
+  bool? driving,
 }) async {
   // Filter out low-accuracy locations to save battery and improve quality
   if (accuracy > 100) {
@@ -530,6 +535,8 @@ Future<bool> _sendLocationUpdate(
     'accuracy': accuracy,
     if (speed != null) 'speed': speed,
     if (heading != null) 'heading': heading,
+    // Plan rules: on a drive (viewers show the car badge).
+    if (driving != null) 'driving': driving,
   };
   if (batteryLevel != null) {
     eventContent['battery'] = <String, dynamic>{

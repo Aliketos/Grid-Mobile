@@ -12,6 +12,7 @@ class ParsedLocation {
     this.heading,
     this.batteryLevel,
     this.isCharging,
+    this.driving,
   });
 
   final double latitude;
@@ -21,6 +22,10 @@ class ParsedLocation {
   final double? heading;
   final double? batteryLevel;
   final bool? isCharging;
+
+  /// Plan-rules senders only: on a drive when sent (car badge). Null when
+  /// the sender didn't say.
+  final bool? driving;
 }
 
 class MessageParser {
@@ -66,6 +71,7 @@ class MessageParser {
         heading: heading,
         batteryLevel: batteryLevel,
         isCharging: isCharging,
+        driving: content['driving'] is bool ? content['driving'] as bool : null,
       );
     } catch (e) {
       // Don't print — this runs per inbound event and noisy logs are

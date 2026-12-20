@@ -287,6 +287,10 @@ class MessageProcessor {
           heading: locationData.heading,
           batteryLevel: locationData.batteryLevel,
           isCharging: locationData.isCharging,
+          driving: locationData.driving,
+          sentAt: rawTimestamp is DateTime
+              ? rawTimestamp
+              : DateTime.tryParse(timestamp),
           updatedAt: DateTime.now(),
         ),
       );

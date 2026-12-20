@@ -48,8 +48,14 @@ Keep this list current whenever a temporary or debug-only change is made.
     Logs: `adb logcat | findstr Trip`.
   - **Drive translations were written by Claude** for all 22 languages (keys starting
     `drives`). Have native speakers check them before a real release.
-  - Not wired yet: the car badge on pins (`UserPinSpec.isDriving`) and an instant location
-    update when a drive starts; the live trail during a drive (needs the driver live stream).
+  - **Car badge + instant send on drive start/end**: location messages carry `driving`
+    (plan rules on only). The badge shows for 20 min after the latest "driving" message
+    (`UserDeviceStatusCache`, in memory: after an app restart it comes back with the next
+    message). Logs: `[Plan] sending drive change`. Test: run a GPX drive on one emulator, watch
+    the pin on the other; the badge should appear within seconds of `[Plan] drive started`.
+  - Fixed while doing this: the killed-app send used the original reading's numbers, so the
+    sharper GPS snapshot was never sent. It now sends the snapshot.
+  - Not wired yet: the live trail during a drive (needs the driver live stream).
 
 ## Debug-only by design (safe to keep)
 

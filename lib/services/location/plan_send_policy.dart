@@ -20,8 +20,10 @@ const double planSnapshotAccuracyMeters = 20.0;
 /// - Nothing is ever sent just because time passed while still
 ///   (no "still here" heartbeat).
 ///
-/// Not here yet (later steps): GPS snapshot per upload, trip start/end,
-/// place arrive/leave, battery moments, viewing leases and Locate.
+/// Drive start and end are important moments too, but they're decided by
+/// the drive detector, so [PlanEngine] sends them with [recordSent].
+///
+/// Not here yet (later steps): place arrive/leave, battery moments, viewing leases and Locate.
 class PlanSendPolicy {
   PlanSendPolicy({
     this.latestInterval = const Duration(minutes: 15),
@@ -63,7 +65,11 @@ class PlanSendPolicy {
 
   /// True if [fix] should be uploaded now. Records it when true.
   /// The caller has already rejected paused sharing and invalid coordinates.
-  bool shouldPost(LocationUpdate fix, DateTime now) {
+  ///
+  /// [driving]: on a drive, the 15-minute latest location goes out even
+  /// without a real move (a long standstill in traffic), so viewers' car
+  /// badge (which drops after 20 min with no message) stays on mid-drive.
+  bool shouldPost(LocationUpdate fix, DateTime now, {bool driving = false}) {
     // First fix of the session.
     if (_lastSent == null || _lastSentAt == null) {
       _record(fix, now);
@@ -78,15 +84,20 @@ class PlanSendPolicy {
     }
 
     // Latest location: every 15 min (14 with the slack), only after a real
-    // move.
+    // move; during a drive, even without one.
     if (now.difference(_lastSentAt!) >= latestInterval - latestSlack &&
-        actuallyMoved(fix)) {
+        (driving || actuallyMoved(fix))) {
       _record(fix, now);
       return true;
     }
 
     return false;
   }
+
+  /// Records a send decided outside these rules (an important moment such
+  /// as a drive start or end), so the 15-minute timer and the "moved" check
+  /// count from it.
+  void recordSent(LocationUpdate fix, DateTime now) => _record(fix, now);
 
   void _record(LocationUpdate fix, DateTime at) {
     _lastSent = fix;
