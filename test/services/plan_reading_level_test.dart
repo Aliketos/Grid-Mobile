@@ -86,11 +86,54 @@ void main() {
       d.onFix(reported: PlanActivity.driving, now: _t0, speedMps: 20);
     });
 
-    test('parked: 5 minutes stopped ends it, even with no readings', () {
+    test('parked: 10 minutes stopped ends it, even with no readings', () {
       d.onMotion(isMoving: false, now: _at(60));
-      expect(d.tick(_at(60 + 299)), isNull);
-      expect(d.tick(_at(60 + 300)), PlanDriveEvent.ended);
+      expect(d.tick(_at(60 + 300)), isNull, reason: '5 min is not enough');
+      expect(d.tick(_at(60 + 599)), isNull);
+      expect(d.tick(_at(60 + 600)), PlanDriveEvent.ended);
       expect(d.isDriving, isFalse);
+      expect(d.stoppedAt, _at(60), reason: 'the car stopped at 60 s');
+    });
+
+    test('a 9-minute stop (long light, drive-thru line) does not end it', () {
+      d.onMotion(isMoving: false, now: _at(60));
+      expect(d.tick(_at(60 + 540)), isNull);
+      d.onFix(reported: PlanActivity.unknown, now: _at(60 + 560),
+          speedMps: 10, isMoving: true);
+      expect(d.tick(_at(60 + 1200)), isNull);
+      expect(d.isDriving, isTrue);
+    });
+
+    test('walked away: the stop is when the walking began', () {
+      for (final s in [60, 150, 180]) {
+        d.onFix(
+            reported: PlanActivity.walking,
+            now: _at(s),
+            speedMps: 1.3,
+            isMoving: true);
+      }
+      expect(d.isDriving, isFalse);
+      expect(d.stoppedAt, _at(60));
+    });
+
+    test('parked then walked away: the earlier one is the stop', () {
+      d.onMotion(isMoving: false, now: _at(30));
+      for (final s in [60, 120, 180]) {
+        d.onFix(
+            reported: PlanActivity.walking,
+            now: _at(s),
+            speedMps: 1.3,
+            isMoving: null);
+      }
+      expect(d.isDriving, isFalse);
+      expect(d.stoppedAt, _at(30));
+    });
+
+    test('killed app gone silent: the stop is the last reading', () {
+      d.onFix(reported: PlanActivity.unknown, now: _at(90), speedMps: 12);
+      expect(d.endIfSilent(_at(90 + 600), const Duration(minutes: 10)),
+          PlanDriveEvent.ended);
+      expect(d.stoppedAt, _at(90));
     });
 
     test('walked away: 2 minutes of walking at walking pace ends it', () {
@@ -141,12 +184,13 @@ void main() {
       expect(
           d.onFix(reported: PlanActivity.unknown, now: _at(240), isMoving: false),
           isNull);
-      expect(d.tick(_at(360)), PlanDriveEvent.ended);
+      expect(d.tick(_at(659)), isNull);
+      expect(d.tick(_at(660)), PlanDriveEvent.ended);
     });
 
     test('a new drive can start after one ends', () {
       d.onMotion(isMoving: false, now: _at(60));
-      d.tick(_at(400));
+      d.tick(_at(700));
       expect(d.isDriving, isFalse);
       expect(d.onFix(reported: PlanActivity.unknown, now: _at(900), speedMps: 15),
           PlanDriveEvent.started);
@@ -160,7 +204,8 @@ void main() {
       expect(d.isDriving, isTrue);
       expect(d.drivingSince, _t0);
       d.onMotion(isMoving: false, now: _at(700));
-      expect(d.tick(_at(1000)), PlanDriveEvent.ended);
+      expect(d.tick(_at(1299)), isNull);
+      expect(d.tick(_at(1300)), PlanDriveEvent.ended);
     });
   });
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -107,7 +108,8 @@ Future<List<Trip>> _replay(String path, {bool charging = false}) async {
         speed: speed, moving: speed > 0.5, charging: charging);
     final d = engine.onFix(fix, t);
     if (d.driveEvent != null) {
-      final trip = await recorder.onDriveEvent(d.driveEvent!);
+      final trip =
+          await recorder.onDriveEvent(d.driveEvent!, stoppedAt: d.stoppedAt);
       if (trip != null) kept.add(trip);
     }
     await recorder.onFix(fix);
@@ -116,11 +118,12 @@ Future<List<Trip>> _replay(String path, {bool charging = false}) async {
   final last = pts.last.$3;
   now = last;
   engine.onMotion(false, last);
-  for (var m = 1; m <= 10; m++) {
+  for (var m = 1; m <= 15; m++) {
     now = last.add(Duration(minutes: m));
-    final e = engine.tick(now).driveEvent;
+    final d = engine.tick(now);
+    final e = d.driveEvent;
     if (e != null) {
-      final trip = await recorder.onDriveEvent(e);
+      final trip = await recorder.onDriveEvent(e, stoppedAt: d.stoppedAt);
       if (trip != null) kept.add(trip);
     }
   }
@@ -404,7 +407,7 @@ void main() {
       expect(trip.start.lat, closeTo(_north(0), 0.00001));
     });
 
-    test('a drive starting within 5 min of the last one continues it',
+    test('a drive starting within 10 min of the last stop continues it',
         () async {
       await rec.onDriveEvent(PlanDriveEvent.started);
       await drive(0, 120, 0);
@@ -420,11 +423,136 @@ void main() {
       expect(store.trips, hasLength(1), reason: 'replaced, not added');
     });
 
-    test('a drive 5+ min after the last one is a new trip', () async {
+    // Drive 0-120 s (1560 m north), then parked at 1560 m until 720 s
+    // with readings every 15 s, one of them a 70 m GPS jump at 400 s.
+    Future<void> driveThenPark() async {
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      await drive(0, 120, 0);
+      for (var sec = 135; sec <= 720; sec += 15) {
+        now = _t0.add(Duration(seconds: sec));
+        final jump = sec == 400 ? 70.0 : 0.0;
+        await rec.onFix(_fix(now, _north(1560 + jump), -73.98));
+      }
+    }
+
+    test('a parked trip ends where and when the car stopped', () async {
+      await driveThenPark();
+      // Noticed at 720 s (10 min parked); the car stopped at 135 s.
+      final trip = (await rec.onDriveEvent(PlanDriveEvent.ended,
+          stoppedAt: _t0.add(const Duration(seconds: 135))))!;
+      expect(trip.endedAt.toUtc(), _t0.add(const Duration(seconds: 135)));
+      expect(trip.duration, const Duration(seconds: 135));
+      expect(trip.distanceMeters, closeTo(1560, 60),
+          reason: 'the parked GPS jump is left out');
+      expect(trip.path.last.lat, closeTo(_north(1560), 1e-4));
+    });
+
+    test('without a stop time it ends at the last reading (as before)',
+        () async {
+      await driveThenPark();
+      final trip = (await rec.onDriveEvent(PlanDriveEvent.ended))!;
+      expect(trip.endedAt.toUtc(), _t0.add(const Duration(seconds: 720)));
+    });
+
+    test('walked away: the trip ends at the car, not where the walk went',
+        () async {
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      await drive(0, 120, 0);
+      // Walk on north at 1.4 m/s for 2.5 min (about 210 m).
+      for (var sec = 122; sec <= 270; sec += 4) {
+        now = _t0.add(Duration(seconds: sec));
+        await rec.onFix(_fix(now, _north(1560 + (sec - 120) * 1.4), -73.98,
+            speed: 1.4, moving: true));
+      }
+      final trip = (await rec.onDriveEvent(PlanDriveEvent.ended,
+          stoppedAt: _t0.add(const Duration(seconds: 122))))!;
+      // The kept reading at or just before the stop (one per 15 s).
+      final endSec = trip.endedAt.difference(_t0).inSeconds;
+      expect(endSec, inInclusiveRange(107, 122));
+      expect(trip.distanceMeters, closeTo(1560, 60));
+    });
+
+    test('the recent-readings list stays small on a long charging drive',
+        () async {
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      await drive(0, 3600, 0, step: 1, mps: 20, charging: true);
+      final state = jsonDecode(prefs.getString(TripRecorder.prefsKey)!) as Map;
+      // 12 min at one per 15 s.
+      expect((state['recent'] as List).length, inInclusiveRange(48, 50));
+    });
+
+    // One merge rule: a new drive starting within 10 min of the last
+    // trip's stop time continues it, however that trip ended.
+
+    // Drive 0-120 s, then walk away; the walk-away end is noticed 2 min
+    // after the walking began (at 120 s).
+    Future<Trip> driveThenWalkAway() async {
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      await drive(0, 120, 0);
+      for (var sec = 135; sec <= 240; sec += 15) {
+        now = _t0.add(Duration(seconds: sec));
+        await rec.onFix(_fix(now, _north(1560 + (sec - 120) * 1.4), -73.98,
+            speed: 1.4, moving: true));
+      }
+      return (await rec.onDriveEvent(PlanDriveEvent.ended,
+          stoppedAt: _t0.add(const Duration(seconds: 120))))!;
+    }
+
+    test('walk-away, back in 8 min: one trip', () async {
+      final first = await driveThenWalkAway();
+      expect(first.endedAt.toUtc(), _t0.add(const Duration(seconds: 120)));
+      now = first.endedAt.add(const Duration(minutes: 8));
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      expect(rec.activeTripId, first.id);
+      await drive(600, 720, 1560);
+      final merged = (await rec.onDriveEvent(PlanDriveEvent.ended))!;
+      expect(merged.id, first.id);
+      expect(store.trips, hasLength(1));
+    });
+
+    test('walk-away, back in 12 min: two trips', () async {
+      final first = await driveThenWalkAway();
+      now = first.endedAt.add(const Duration(minutes: 12));
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      expect(rec.activeTripId, isNot(first.id));
+      await drive(840, 960, 1560);
+      await rec.onDriveEvent(PlanDriveEvent.ended);
+      expect(store.trips, hasLength(2));
+    });
+
+    test('the merge counts from the stop, not when the end was noticed',
+        () async {
+      // Parked: stopped at 135 s, end noticed at 720 s (10 min later).
+      await driveThenPark();
+      now = _t0.add(const Duration(seconds: 720));
+      final first = (await rec.onDriveEvent(PlanDriveEvent.ended,
+          stoppedAt: _t0.add(const Duration(seconds: 135))))!;
+      // 2 min after the end was noticed is 11.75 min after the stop.
+      now = _t0.add(const Duration(seconds: 720 + 120));
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      expect(rec.activeTripId, isNot(first.id));
+    });
+
+    test('silent end (killed app): same rule, counted from the last reading',
+        () async {
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      await drive(0, 120, 0);
+      // No readings; the end is noticed 10 min after the last one.
+      now = _t0.add(const Duration(seconds: 720));
+      final first = (await rec.onDriveEvent(PlanDriveEvent.ended,
+          stoppedAt: _t0.add(const Duration(seconds: 120))))!;
+      expect(first.endedAt.toUtc(), _t0.add(const Duration(seconds: 120)));
+      // The reading that noticed the silence also starts a drive: exactly
+      // 10 min after the stop, still within the rule.
+      await rec.onDriveEvent(PlanDriveEvent.started);
+      expect(rec.activeTripId, first.id);
+    });
+
+    test('a drive 10+ min after the last stop is a new trip', () async {
       await rec.onDriveEvent(PlanDriveEvent.started);
       await drive(0, 120, 0);
       final first = (await rec.onDriveEvent(PlanDriveEvent.ended))!;
-      now = _t0.add(const Duration(seconds: 120 + 330));
+      now = _t0.add(const Duration(seconds: 120 + 601));
       await rec.onDriveEvent(PlanDriveEvent.started);
       expect(rec.activeTripId, isNot(first.id));
     });
@@ -489,6 +617,15 @@ void main() {
       expect(trips, hasLength(1));
       expect(trips.single.distanceMeters / 1609.344, inInclusiveRange(2.25, 2.5));
       expect(trips.single.topSpeedMps! / _mph, closeTo(25, 4));
+    });
+
+    test('a trip ends at the route\'s last point, not 10 min later',
+        () async {
+      const route = 'test_routes/normal/09_sustained_65mph.gpx';
+      final trip = (await _replay(route)).single;
+      final pts = _readGpx(route);
+      expect(trip.endedAt.toUtc(), pts.last.$3.toUtc());
+      expect(trip.duration, pts.last.$3.difference(pts.first.$3));
     });
 
     test('05 drive with a 4 min gas stop: one trip', () async {

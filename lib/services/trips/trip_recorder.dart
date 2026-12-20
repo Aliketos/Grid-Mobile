@@ -43,7 +43,11 @@ abstract class TripStore {
 /// - On battery, a point about every 50 m; charging, every reading.
 /// - The reading just before the drive was noticed (within 6 min) is the
 ///   trip's starting point, so the trail starts where the car did.
-/// - A new drive within 5 min of the last trip's end continues that trip
+/// - A trip ends where and when the car stopped ([PlanDecision.stoppedAt]),
+///   not when the end was noticed (10 min parked or 2 min walking later),
+///   so durations aren't padded. Readings after the stop are left out.
+/// - A new drive starting within 10 min of the last trip's stop time
+///   (however it ended: parked, walked away, or silent) continues that trip
 ///   (gas stop): same id, so the re-upload replaces it on other phones.
 /// - Trips under 0.3 mi are discarded.
 class TripRecorder {
@@ -56,8 +60,14 @@ class TripRecorder {
 
   static const prefsKey = 'trip_recorder_state';
   static const pointSpacingMeters = 50.0;
-  static const mergeGap = Duration(minutes: 5);
+  static const mergeGap = Duration(minutes: 10);
   static const startFixMaxAge = Duration(minutes: 6);
+
+  /// Recent readings kept during a drive to find the stop point later:
+  /// long enough to reach back past the 10-min parked wait, one reading
+  /// per [recentSpacing] (plus every moving/still change).
+  static const recentWindow = Duration(minutes: 12);
+  static const recentSpacing = Duration(seconds: 15);
 
   /// The trip being recorded, if any.
   String? get activeTripId => _state()['active'] as String?;
@@ -86,6 +96,7 @@ class TripRecorder {
         await store.addPoint(active, point);
         s['lastRec'] = point.toJson();
       }
+      s['recent'] = _withRecent(s['recent'], point, fix.isMoving);
     }
     s['lastFix'] = point.toJson();
     await _save(s);
@@ -95,12 +106,16 @@ class TripRecorder {
   /// [PlanDriveEvent.ended]; on [PlanDriveEvent.started] it's an old trip
   /// that never got its end (plan rules switched off mid-drive) and is
   /// closed first.
-  Future<Trip?> onDriveEvent(PlanDriveEvent event) async {
+  ///
+  /// [stoppedAt] (with [PlanDriveEvent.ended]): when the car stopped; the
+  /// trip ends there. Without it the trip ends at the last reading.
+  Future<Trip?> onDriveEvent(PlanDriveEvent event,
+      {DateTime? stoppedAt}) async {
     switch (event) {
       case PlanDriveEvent.started:
         return _start();
       case PlanDriveEvent.ended:
-        return _finish();
+        return _finish(stoppedAt: stoppedAt);
     }
   }
 
@@ -116,6 +131,8 @@ class TripRecorder {
       if (lastFix != null && now.difference(lastFix.at) < staleAfter) {
         return null; // already recording this drive
       }
+      // Closed late: it ends at its last reading, long before now, so the
+      // new drive doesn't merge into it.
       closed = await _finish();
       return _startNew(_state(), now, closed);
     }
@@ -125,10 +142,12 @@ class TripRecorder {
   Future<Trip?> _startNew(
       Map<String, dynamic> s, DateTime now, Trip? closed) async {
     final last = await store.latestTrip(selfTripUserId);
-    if (last != null && now.difference(last.endedAt) < mergeGap) {
+    // The trip's end is the car's stop time (see _finish).
+    if (last != null && now.difference(last.endedAt) <= mergeGap) {
       // Gas stop: carry on with the same trip.
       s['active'] = last.id;
       s['lastRec'] = null;
+      s['recent'] = null;
       await _save(s);
       print('[Trip] continuing trip ${last.id}');
       return closed;
@@ -137,6 +156,7 @@ class TripRecorder {
         '${math.Random().nextInt(1 << 30).toRadixString(36)}';
     s['active'] = id;
     s['lastRec'] = null;
+    s['recent'] = null;
     final before = _point(s['lastFix']);
     if (before != null &&
         now.difference(before.at) <= startFixMaxAge &&
@@ -149,26 +169,47 @@ class TripRecorder {
     return closed;
   }
 
-  Future<Trip?> _finish() async {
+  Future<Trip?> _finish({DateTime? stoppedAt}) async {
     final s = _state();
     final id = s['active'] as String?;
     if (id == null) return null;
-    // The last reading may be past the last 50 m point: it's where the
-    // car stopped, so it ends the trail.
+    // The stop point: the last reading at or before the stop (it may be
+    // past the last 50 m point). Without a stop time, the last reading.
     final lastFix = _point(s['lastFix']);
     final lastRec = _point(s['lastRec']);
-    if (lastFix != null &&
-        (lastRec == null || lastFix.at.isAfter(lastRec.at))) {
-      await store.addPoint(id, lastFix);
+    TripPoint? end;
+    if (stoppedAt == null) {
+      end = lastFix;
+    } else {
+      final candidates = [
+        ..._recentPoints(s['recent']),
+        if (lastFix != null) lastFix,
+      ].where((p) => !p.at.isAfter(stoppedAt));
+      for (final p in candidates) {
+        if (end == null || p.at.isAfter(end.at)) end = p;
+      }
+    }
+    if (end != null && (lastRec == null || end.at.isAfter(lastRec.at))) {
+      await store.addPoint(id, end);
     }
     s['active'] = null;
     s['lastRec'] = null;
+    s['recent'] = null;
     await _save(s);
 
+    var points = await store.points(id);
+    if (stoppedAt != null) {
+      // Readings after the stop (parked jitter, the walk away) aren't
+      // part of the drive.
+      points = [
+        for (final p in points)
+          if (!p.at.isAfter(stoppedAt)) p
+      ];
+    }
     final trip = TripMath.build(
       id: id,
       userId: selfTripUserId,
-      points: await store.points(id),
+      points: points,
     );
     if (trip == null) {
       await store.deletePoints(id);
@@ -194,6 +235,40 @@ class TripRecorder {
 
   Future<void> _save(Map<String, dynamic> s) =>
       prefs.setString(prefsKey, jsonEncode(s));
+
+  /// Adds [p] to the recent-readings list: one per [recentSpacing], plus
+  /// any reading where moving/still changed, trimmed to [recentWindow].
+  static List<Map<String, dynamic>> _withRecent(
+      Object? raw, TripPoint p, bool isMoving) {
+    final list = <Map<String, dynamic>>[
+      if (raw is List)
+        for (final e in raw)
+          if (e is Map) Map<String, dynamic>.from(e),
+    ];
+    if (list.isNotEmpty) {
+      final last = list.last;
+      final lastAt = _point(last['p'])?.at;
+      final changed = last['m'] != isMoving;
+      if (lastAt != null &&
+          !changed &&
+          p.at.difference(lastAt) < recentSpacing) {
+        return list;
+      }
+    }
+    list.add({'p': p.toJson(), 'm': isMoving});
+    final cutoff = p.at.subtract(recentWindow);
+    list.removeWhere((e) {
+      final at = _point(e['p'])?.at;
+      return at == null || at.isBefore(cutoff);
+    });
+    return list;
+  }
+
+  static List<TripPoint> _recentPoints(Object? raw) => [
+        if (raw is List)
+          for (final e in raw)
+            if (e is Map && _point(e['p']) != null) _point(e['p'])!,
+      ];
 
   static TripPoint? _point(Object? j) =>
       j is Map ? TripPoint.fromJson(Map<String, dynamic>.from(j)) : null;

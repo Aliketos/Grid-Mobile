@@ -16,7 +16,7 @@ Keep this list current whenever a temporary or debug-only change is made.
 - **"Use plan sending rules (experimental)" switch** (Developer settings; pref
   `plan_rules_enabled`; `plan_send_policy.dart`, `plan_reading_level.dart`, `plan_engine.dart`). When on, it also
   picks the GPS level (library `low` preset for walking/still, `high` for the whole drive: a drive
-  ends only after 5 min parked or 2 min of confirmed walking) and takes a
+  ends only after 10 min parked or 2 min of confirmed walking) and takes a
   GPS snapshot for uploads whose reading is worse than 20 m. Off by default so
   Grid's Sharing modes stay the battery baseline. Available in all builds (behind the hidden
   Developer Tools) so it can be battery-tested in a release build. Remove the switch and make
@@ -39,7 +39,7 @@ Keep this list current whenever a temporary or debug-only change is made.
   - The 15-minute latest-location rule has 1 minute of slack (`plan_send_policy.dart`,
     `latestSlack`): a moved phone sends from 14 min on, so check timing can't turn 15 into 30.
   - Known limit while killed: no activity reports, so "walked away from the car" can't be
-    seen; the drive ends after 5 min parked instead. Google activity recognition fixes this.
+    seen; the drive ends after 10 min parked instead. Google activity recognition fixes this.
   - **Trip recording, drive trail, driving report** (`lib/services/trips/`,
     `lib/repositories/trip_repository.dart`, `native_drive_trails.dart`,
     `driving_report_modal.dart`): trips are only recorded while the plan rules switch is on
@@ -53,6 +53,8 @@ Keep this list current whenever a temporary or debug-only change is made.
     (`UserDeviceStatusCache`, in memory: after an app restart it comes back with the next
     message). Logs: `[Plan] sending drive change`. Test: run a GPX drive on one emulator, watch
     the pin on the other; the badge should appear within seconds of `[Plan] drive started`.
+    After the route stops, the drive ends (badge off, trip saved) only after 10 min parked;
+    the saved trip still ends at the moment the car stopped.
   - Fixed while doing this: the killed-app send used the original reading's numbers, so the
     sharper GPS snapshot was never sent. It now sends the snapshot.
   - Not wired yet: the live trail during a drive (needs the driver live stream).

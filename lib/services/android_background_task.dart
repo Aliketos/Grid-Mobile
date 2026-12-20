@@ -196,7 +196,8 @@ Future<(LocationUpdate?, Trip?)> _applyPlanRules(LocationUpdate fix) async {
     await engine.save(prefs);
     final event = decision.driveEvent;
     if (event != null) print('[Plan/headless] drive ${event.name}');
-    trip = await _recordTrip(prefs, event, fix);
+    trip = await _recordTrip(prefs, event, fix,
+        stoppedAt: decision.stoppedAt);
     await PlanHeadless.applyLevel(prefs, decision.preset);
     if (!decision.post) return (null, trip);
     final driving = engine.isDriving;
@@ -214,11 +215,14 @@ Future<(LocationUpdate?, Trip?)> _applyPlanRules(LocationUpdate fix) async {
 
 /// Trip recording while killed, same as the app's (state in prefs + DB).
 Future<Trip?> _recordTrip(
-    SharedPreferences prefs, PlanDriveEvent? event, LocationUpdate fix) async {
+    SharedPreferences prefs, PlanDriveEvent? event, LocationUpdate fix,
+    {DateTime? stoppedAt}) async {
   try {
     final recorder = TripRecorder(TripRepository(DatabaseService()), prefs);
     Trip? trip;
-    if (event != null) trip = await recorder.onDriveEvent(event);
+    if (event != null) {
+      trip = await recorder.onDriveEvent(event, stoppedAt: stoppedAt);
+    }
     await recorder.onFix(fix);
     return trip;
   } catch (e) {

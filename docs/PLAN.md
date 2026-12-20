@@ -148,16 +148,17 @@ The weekly card shows **Drives #**, **Total mi #** and **Top speed #**, all comp
 | Rule | Value |
 | --- | --- |
 | Trip starts | A fresh report of driving (within 2 min), or GPS speed of about 15 mph or more; GPS turns on immediately |
-| Trip ends | Parked: motion sensors say not moving for 5+ min (checked on a timer, since a parked phone may send no readings), or walked away: walking reported and a known speed under \~5 mph for 2+ min |
+| Trip ends | Parked: motion sensors say not moving for 10+ min (checked on a timer, since a parked phone may send no readings; long lights and drive-thru lines don’t end a drive), or walked away: walking reported and a known speed under \~5 mph for 2+ min. The end is noticed after that wait, but the trip ends where and when the car stopped (see Recording) |
 | Slow traffic | Once a trip is in progress, low speed alone never ends it, and a reading without a speed can’t confirm walking. GPS stays on for the whole drive |
-| Merge | Two trips with a gap under \~5 min (gas stop) become one |
+| Merge | A new drive merges into the previous trip if it starts within 10 minutes of that trip’s actual stop time, however the trip ended (parked, walk-away, or silent) |
 | Minimum trip | Trips under 0.3 mi are discarded (driveway shuffles) |
 
 **Recording** (on the phone, during a trip)
 
 - Each point stores time, latitude/longitude, GPS speed, accuracy and heading (about 30–40 bytes).
 - On battery: a point about every 50 m. Charging: every reading the location service delivers (about every 5 s with the app open, 15 s while killed; about 1 s only once the live stream exists, while someone is viewing).
-- The reading just before the drive was noticed (if under 6 min old) becomes the trip’s first point, so the trail starts where the car did, not where it reached 15 mph. The last reading becomes the end point.
+- The reading just before the drive was noticed (if under 6 min old) becomes the trip’s first point, so the trail starts where the car did, not where it reached 15 mph.
+- The trip ends where and when the car stopped, not when the end was noticed: at the start of the still period (parked), the start of the walking (walked away), or the last reading (killed app gone silent). The phone keeps its last \~12 min of readings (one per 15 s) during a drive to find that point; readings after it (parked GPS jitter, the walk away) are left out, so durations aren’t padded by the 10-min wait.
 - Points are kept on the phone (encrypted, 28 days); the drive survives the app being killed or reopened mid-drive.
 
 **Cleaning before stats**

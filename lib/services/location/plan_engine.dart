@@ -14,6 +14,7 @@ class PlanDecision {
     required this.post,
     required this.preset,
     this.driveEvent,
+    this.stoppedAt,
   });
 
   /// Upload this reading now.
@@ -27,6 +28,10 @@ class PlanDecision {
   /// [PlanEngine.onMotion] or [PlanEngine.tick] there is no reading, so the
   /// app fetches one and sends it (see [LocationDispatch.driveMoments]).
   final PlanDriveEvent? driveEvent;
+
+  /// With [PlanDriveEvent.ended]: when the car actually stopped (the end is
+  /// noticed minutes later). Trips end here, not at the detection.
+  final DateTime? stoppedAt;
 }
 
 /// All plan rules for one phone, in one place, with saved state.
@@ -104,8 +109,15 @@ class PlanEngine {
     } else {
       post = policy.shouldPost(fix, now, driving: drive.isDriving);
     }
-    return PlanDecision(post: post, preset: preset, driveEvent: event);
+    return _decision(post, event);
   }
+
+  PlanDecision _decision(bool post, PlanDriveEvent? event) => PlanDecision(
+        post: post,
+        preset: preset,
+        driveEvent: event,
+        stoppedAt: event == PlanDriveEvent.ended ? drive.stoppedAt : null,
+      );
 
   /// Whether this phone is on a drive now (sent as `driving`).
   bool get isDriving => drive.isDriving;
@@ -118,11 +130,10 @@ class PlanEngine {
   PlanDecision onMotion(bool isMoving, DateTime now) {
     policy.onMotionChanged(isMoving);
     final event = drive.onMotion(isMoving: isMoving, now: now);
-    return PlanDecision(post: false, preset: preset, driveEvent: event);
+    return _decision(false, event);
   }
 
-  PlanDecision tick(DateTime now) =>
-      PlanDecision(post: false, preset: preset, driveEvent: drive.tick(now));
+  PlanDecision tick(DateTime now) => _decision(false, drive.tick(now));
 
   /// GPS speed when the reading has one; otherwise the speed implied by the
   /// last two readings. Cell/Wi-Fi readings rarely carry a speed, and their

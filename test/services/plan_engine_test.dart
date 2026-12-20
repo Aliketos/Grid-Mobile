@@ -28,7 +28,7 @@ List<LocationUpdate> _killedDrive() {
   final fixes = <LocationUpdate>[];
   var t = _t0;
   var pos = 0.0;
-  // 2 min parked at home, 10 min driving at 13 m/s, 8 min parked.
+  // 2 min parked at home, 10 min driving at 13 m/s, 13 min parked.
   for (var i = 0; i < 8; i++) {
     fixes.add(_fix(pos, t));
     t = t.add(const Duration(seconds: 15));
@@ -38,7 +38,7 @@ List<LocationUpdate> _killedDrive() {
     fixes.add(_fix(pos, t, speed: 13, moving: true));
     t = t.add(const Duration(seconds: 15));
   }
-  for (var i = 0; i < 32; i++) {
+  for (var i = 0; i < 52; i++) {
     fixes.add(_fix(pos, t));
     t = t.add(const Duration(seconds: 15));
   }
@@ -65,20 +65,28 @@ void main() {
       }
     });
 
-    test('killed-app drive: GPS during the drive, ends after 5 min parked',
+    test('killed-app drive: GPS during the drive, ends after 10 min parked',
         () {
       final engine = PlanEngine();
       final events = <(PlanDriveEvent, DateTime)>[];
+      DateTime? stoppedAt;
       for (final f in _killedDrive()) {
         final d = engine.onFix(f, f.timestamp);
         if (d.driveEvent != null) events.add((d.driveEvent!, f.timestamp));
+        if (d.driveEvent == PlanDriveEvent.ended) stoppedAt = d.stoppedAt;
+        if (d.driveEvent != PlanDriveEvent.ended) {
+          expect(d.stoppedAt, isNull);
+        }
       }
       expect(events.map((e) => e.$1),
           [PlanDriveEvent.started, PlanDriveEvent.ended]);
       final parkedAt = _t0.add(const Duration(minutes: 12));
       final endedAfter = events[1].$2.difference(parkedAt);
-      expect(endedAfter.inSeconds, inInclusiveRange(300, 330));
+      expect(endedAfter.inSeconds, inInclusiveRange(600, 630));
       expect(engine.preset, libre.TrackingPreset.low);
+      // The decision says when the car really stopped: the first parked
+      // reading, not 10 min later.
+      expect(stoppedAt, parkedAt);
     });
 
     test('mid-drive state survives a restart', () async {
@@ -291,12 +299,15 @@ void main() {
       engine.onFix(_fix(0, _t0, speed: 13, moving: true), _t0);
       final parked = _t0.add(const Duration(seconds: 15));
       engine.onFix(_fix(200, parked), parked);
-      final d = engine.tick(parked.add(const Duration(minutes: 6)));
+      expect(engine.tick(parked.add(const Duration(minutes: 6))).driveEvent,
+          isNull);
+      final d = engine.tick(parked.add(const Duration(minutes: 11)));
       expect(d.driveEvent, PlanDriveEvent.ended);
+      expect(d.stoppedAt, parked);
       expect(d.post, isFalse);
       expect(engine.isDriving, isFalse);
       // The app's send is recorded so the 15-minute rule counts from it.
-      final sent = parked.add(const Duration(minutes: 6));
+      final sent = parked.add(const Duration(minutes: 11));
       engine.recordSent(_fix(200, sent), sent);
       final t = sent.add(const Duration(minutes: 10));
       expect(engine.onFix(_fix(900, t, moving: true), t).post, isFalse);

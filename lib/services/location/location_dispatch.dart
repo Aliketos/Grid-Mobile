@@ -193,7 +193,9 @@ class LocationDispatch {
       unawaited(_applyPlanPreset(d.preset));
     }
     unawaited(_savePlan());
-    if (event != null || fix != null) _recordTrip(event, fix);
+    if (event != null || fix != null) {
+      _recordTrip(event, fix, stoppedAt: d.stoppedAt);
+    }
     if (event != null && fix == null && !_driveMoments.isClosed) {
       _driveMoments.add(event);
     }
@@ -204,14 +206,16 @@ class LocationDispatch {
 
   /// Records the drive (see [TripRecorder]); a finished trip goes out on
   /// [TripEvents.finished] for RoomService to send.
-  void _recordTrip(PlanDriveEvent? event, LocationUpdate? fix) {
+  void _recordTrip(PlanDriveEvent? event, LocationUpdate? fix,
+      {DateTime? stoppedAt}) {
     _tripChain = _tripChain.then((_) async {
       try {
         final prefs = await SharedPreferences.getInstance();
         final recorder =
             TripRecorder(TripRepository(DatabaseService()), prefs);
         if (event != null) {
-          final trip = await recorder.onDriveEvent(event);
+          final trip =
+              await recorder.onDriveEvent(event, stoppedAt: stoppedAt);
           if (trip != null) TripEvents.add(trip);
         }
         if (fix != null) await recorder.onFix(fix);

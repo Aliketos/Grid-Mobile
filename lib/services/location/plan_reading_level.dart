@@ -27,17 +27,20 @@ enum PlanDriveEvent { started, ended }
 /// library only reports changes), or GPS speed of about 15 mph or more.
 ///
 /// Ends only on real evidence the drive is over:
-/// - parked: motion sensors say not moving for [parkedAfter] (5 min), or
+/// - parked: motion sensors say not moving for [parkedAfter] (10 min), or
 /// - walked away: walking reported AND a known speed under
 ///   [walkingMaxSpeedMps] (about 5 mph) for [walkAwayAfter] (2 min).
 ///
 /// - (killed app only) no readings at all for a while, see [endIfSilent].
 ///
+/// The end is noticed after these waits, but the car stopped earlier:
+/// [stoppedAt] says when, so a trip's end isn't padded by the wait.
+///
 /// Slow speed alone (traffic, red lights, parking lots) never ends a drive.
 /// A reading without a speed can't confirm walking.
 class PlanDriveDetector {
   PlanDriveDetector({
-    this.parkedAfter = const Duration(minutes: 5),
+    this.parkedAfter = const Duration(minutes: 10),
     this.walkAwayAfter = const Duration(minutes: 2),
     this.walkingMaxSpeedMps = 2.2,
     this.drivingSpeedMps = 6.7, // about 15 mph
@@ -54,8 +57,15 @@ class PlanDriveDetector {
   DateTime? _stillSince;
   DateTime? _walkingSince;
   DateTime? _lastFixAt;
+  DateTime? _stoppedAt;
 
   bool get isDriving => _driving;
+
+  /// When the car stopped, for the drive that just ended: the start of the
+  /// still period (parked), the start of the walking (walked away), or the
+  /// last reading (killed app gone silent). Read it right after an
+  /// [PlanDriveEvent.ended]; it is not saved.
+  DateTime? get stoppedAt => _stoppedAt;
   DateTime? get drivingSince => _drivingSince;
 
   /// Last time there was driving evidence (for restoring after a restart).
@@ -146,7 +156,15 @@ class PlanDriveDetector {
     final walkedAway =
         walking != null && now.difference(walking) >= walkAwayAfter;
     if (!parked && !walkedAway) return null;
-    return _end();
+    // The car stopped at whichever came first: going still or walking
+    // (a phone that went still and then walked away stopped when still).
+    final DateTime stopped;
+    if (still != null && walking != null) {
+      stopped = still.isBefore(walking) ? still : walking;
+    } else {
+      stopped = still ?? walking!;
+    }
+    return _end(stopped);
   }
 
   /// Ends the drive if no reading arrived for [after]. Only for the killed
@@ -157,10 +175,11 @@ class PlanDriveDetector {
     final lastFix = _lastFixAt;
     if (!_driving || lastFix == null) return null;
     if (now.difference(lastFix) < after) return null;
-    return _end();
+    return _end(lastFix);
   }
 
-  PlanDriveEvent _end() {
+  PlanDriveEvent _end(DateTime stoppedAt) {
+    _stoppedAt = stoppedAt;
     _driving = false;
     _drivingSince = null;
     _stillSince = null;
