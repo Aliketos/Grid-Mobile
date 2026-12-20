@@ -117,6 +117,17 @@ class LocationDispatch {
   /// [shouldPost] as usual.
   Stream<PlanDriveEvent> get driveMoments => _driveMoments.stream;
 
+  bool _speedConfirmWanted = false;
+
+  /// True once after a reading whose driving speed couldn't be confirmed
+  /// yet ([PlanDecision.confirmSpeed]): the caller takes one quick GPS
+  /// reading and passes it to [shouldPost] like any other reading.
+  bool takeSpeedConfirmRequest() {
+    final wanted = _speedConfirmWanted;
+    _speedConfirmWanted = false;
+    return wanted;
+  }
+
   /// Records a send made for a [driveMoments] event, so the 15-minute rule
   /// counts from it.
   void notePlanSend(LocationUpdate fix) {
@@ -356,6 +367,7 @@ class LocationDispatch {
 
     if (_planRules) {
       final decision = _engine.onFix(fix, DateTime.now());
+      _speedConfirmWanted = decision.confirmSpeed;
       _onPlanDecision(decision, fix: fix);
       return decision.post;
     }

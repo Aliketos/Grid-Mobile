@@ -107,13 +107,49 @@ void main() {
       expect(_read(sharp, 1, 13, speed: 13, acc: 5), PlanDriveEvent.started);
     });
 
-    test('previous reading over 2 min old: wait for the next to confirm', () {
+    test('previous reading over 10 min old: wait for the next to confirm',
+        () {
       final d = PlanDriveDetector();
       _read(d, 0, 0);
-      // 3 min later, 2.4 km away at 13 m/s: too old to confirm.
-      expect(_read(d, 180, 2400, speed: 13), isNull);
+      // 11 min later, 8.6 km away at 13 m/s: too old to confirm.
+      expect(_read(d, 660, 8600, speed: 13), isNull);
+      expect(d.unconfirmedDrivingSpeed, isTrue);
       // The next reading, 15 s later, confirms it.
-      expect(_read(d, 195, 2595, speed: 13), PlanDriveEvent.started);
+      expect(_read(d, 675, 8795, speed: 13), PlanDriveEvent.started);
+      expect(d.unconfirmedDrivingSpeed, isFalse);
+    });
+
+    test('readings 2 min 5 s apart during a real drive: the drive starts',
+        () {
+      final d = PlanDriveDetector();
+      _read(d, 0, 0, speed: 13, moving: true);
+      // 125 s at 13 m/s = 1625 m.
+      expect(_read(d, 125, 1625, speed: 13, moving: true),
+          PlanDriveEvent.started);
+    });
+
+    test('stuck speed on a still phone, readings 2 min apart: no drive', () {
+      final d = PlanDriveDetector();
+      for (var sec = 0; sec <= 7200; sec += 120) {
+        // Cell/Wi-Fi jitter up to 40 m, accuracy 30 m, speed stuck.
+        expect(
+            _read(d, sec, (sec ~/ 120).isEven ? 0 : 40,
+                speed: 13.4, acc: 30),
+            isNull,
+            reason: 'at $sec s');
+        expect(d.unconfirmedDrivingSpeed, isTrue,
+            reason: 'asks for a GPS check (the engine limits how often)');
+      }
+      expect(d.isDriving, isFalse);
+    });
+
+    test('a jump that would match the speed over 10 min still needs half',
+        () {
+      // 9 min apart at a claimed 13.4 m/s needs 3.6 km; a 1 km cell jump
+      // doesn't count.
+      final d = PlanDriveDetector();
+      _read(d, 0, 0, acc: 30);
+      expect(_read(d, 540, 1000, speed: 13.4, acc: 30), isNull);
     });
 
     test('a speed without a position never counts', () {

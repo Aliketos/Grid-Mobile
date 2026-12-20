@@ -58,6 +58,10 @@ Keep this list current whenever a temporary or debug-only change is made.
   - The emulator can report a stale GPS speed (~30 mph) while standing still. The drive
     detector ignores a 15+ mph speed unless the position moved to match (`speedConfirmed` in
     `plan_reading_level.dart`), so this no longer starts a drive or keeps one alive.
+    Unconfirmed 15+ mph triggers one quick GPS reading (at most every 5 min) to confirm.
+  - **Debug-only log line per reading** (`PlanEngine.onFix`, behind `kDebugMode`):
+    `[Plan] reading speed=13.4 m/s moved=180 m in 15 s, confirmed=yes, driving=no`. Also
+    `[Plan] unconfirmed driving speed: taking a quick GPS reading`. Not in release builds.
   - Fixed while doing this: the killed-app send used the original reading's numbers, so the
     sharper GPS snapshot was never sent. It now sends the snapshot.
   - Not wired yet: the live trail during a drive (needs the driver live stream).

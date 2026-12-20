@@ -191,21 +191,45 @@ Future<(LocationUpdate?, Trip?)> _applyPlanRules(LocationUpdate fix) async {
       return (null, null);
     }
     final engine = PlanEngine.load(prefs);
-    final decision = engine.onFix(fix, now,
+    var decision = engine.onFix(fix, now,
         endDriveAfterSilence: PlanHeadless.silenceEndsDriveAfter);
     await engine.save(prefs);
-    final event = decision.driveEvent;
+    var event = decision.driveEvent;
     if (event != null) print('[Plan/headless] drive ${event.name}');
     trip = await _recordTrip(prefs, event, fix,
         stoppedAt: decision.stoppedAt);
+    var post = decision.post;
+    var toSend = fix;
+    if (decision.confirmSpeed) {
+      // Driving speed the position couldn't confirm yet: one quick GPS
+      // reading now, through the same rules, instead of waiting minutes.
+      print('[Plan/headless] unconfirmed driving speed: quick GPS reading');
+      final snap = await _gpsReading(fix);
+      if (snap != null) {
+        final second = engine.onFix(snap, DateTime.now(),
+            endDriveAfterSilence: PlanHeadless.silenceEndsDriveAfter);
+        await engine.save(prefs);
+        final e2 = second.driveEvent;
+        if (e2 != null) print('[Plan/headless] drive ${e2.name}');
+        trip = await _recordTrip(prefs, e2, snap,
+                stoppedAt: second.stoppedAt) ??
+            trip;
+        if (second.post) {
+          post = true;
+          toSend = snap;
+        }
+        decision = second;
+        event = e2 ?? event;
+      }
+    }
     await PlanHeadless.applyLevel(prefs, decision.preset);
-    if (!decision.post) return (null, trip);
+    if (!post) return (null, trip);
     final driving = engine.isDriving;
-    if (fix.accuracy > planSnapshotAccuracyMeters) {
-      final snap = await _gpsSnapshot(fix);
+    if (toSend.accuracy > planSnapshotAccuracyMeters) {
+      final snap = await _gpsSnapshot(toSend);
       if (snap != null) return (snap.copyWith(driving: driving), trip);
     }
-    return (fix.copyWith(driving: driving), trip);
+    return (toSend.copyWith(driving: driving), trip);
   } catch (e) {
     // Never lose a reading to a plan bug: fall back to Grid's behavior.
     print('[Plan/headless] rules failed, sending as before: $e');
@@ -234,6 +258,14 @@ Future<Trip?> _recordTrip(
 /// One sharp GPS reading for a send, like the app's getGpsSnapshot.
 /// Keeps the battery info from the reading that triggered it.
 Future<LocationUpdate?> _gpsSnapshot(LocationUpdate from) async {
+  final p = await _gpsReading(from);
+  if (p == null || p.accuracy > planSnapshotAccuracyMeters) return null;
+  return p;
+}
+
+/// One quick GPS reading, whatever its accuracy (the speed check weighs the
+/// accuracy itself). Null if none arrives in ~15 s.
+Future<LocationUpdate?> _gpsReading(LocationUpdate from) async {
   try {
     final p = await libre.LibreLocation.getCurrentPosition(
       accuracy: libre.Accuracy.high,
@@ -242,7 +274,6 @@ Future<LocationUpdate?> _gpsSnapshot(LocationUpdate from) async {
       maximumAge: 0,
       persist: false,
     ).timeout(const Duration(seconds: 18));
-    if (p.accuracy > planSnapshotAccuracyMeters) return null;
     if (!isFiniteLatLng(p.latitude, p.longitude)) return null;
     return LocationUpdate(
       latitude: p.latitude,

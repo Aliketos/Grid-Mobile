@@ -60,8 +60,22 @@ class PlanDriveDetector {
   final double walkingMaxSpeedMps;
 
   /// A previous reading older than this can't confirm a speed; the next
-  /// reading has to.
-  static const speedConfirmWithin = Duration(minutes: 2);
+  /// reading has to. Before a drive readings come minutes apart, so this
+  /// is generous; the "moved at least half of speed x time" check is what
+  /// rejects stuck speeds.
+  static const speedConfirmWithin = Duration(minutes: 10);
+
+  /// The last speed check, for the debug log: speed, meters moved from the
+  /// previous reading, seconds since it (null without one), confirmed.
+  ({double? speed, double? moved, double? seconds, bool confirmed})
+      lastCheck = (speed: null, moved: null, seconds: null, confirmed: false);
+
+  /// The last reading had driving speed that couldn't be confirmed yet
+  /// (not driving). The caller can take one quick GPS reading to confirm.
+  bool get unconfirmedDrivingSpeed =>
+      !_driving &&
+      !lastCheck.confirmed &&
+      (lastCheck.speed ?? 0) >= drivingSpeedMps;
 
   bool _driving = false;
   // Previous reading's position, for confirming speeds.
@@ -108,18 +122,27 @@ class PlanDriveDetector {
     double? lng,
     double? accuracy,
   }) {
-    if (speedMps == null || speedMps < drivingSpeedMps) return false;
+    double? meters, seconds;
     final pLat = _prevLat, pLng = _prevLng, pAt = _prevAt;
-    if (lat == null || lng == null || pLat == null || pLng == null) {
-      return false;
+    if (lat != null && lng != null && pLat != null && pLng != null &&
+        pAt != null) {
+      meters = PlanSendPolicy.haversineMeters(pLat, pLng, lat, lng);
+      seconds = now.difference(pAt).inMilliseconds / 1000.0;
     }
-    if (pAt == null) return false;
-    final seconds = now.difference(pAt).inMilliseconds / 1000.0;
-    if (seconds <= 0 || seconds > speedConfirmWithin.inSeconds) return false;
-    final meters = PlanSendPolicy.haversineMeters(pLat, pLng, lat, lng);
-    final accuracies =
-        math.max(0.0, accuracy ?? 0) + math.max(0.0, _prevAcc ?? 0);
-    return meters >= 0.5 * speedMps * seconds && meters > accuracies;
+    var ok = false;
+    if (speedMps != null &&
+        speedMps >= drivingSpeedMps &&
+        meters != null &&
+        seconds != null &&
+        seconds > 0 &&
+        seconds <= speedConfirmWithin.inSeconds) {
+      final accuracies =
+          math.max(0.0, accuracy ?? 0) + math.max(0.0, _prevAcc ?? 0);
+      ok = meters >= 0.5 * speedMps * seconds && meters > accuracies;
+    }
+    lastCheck =
+        (speed: speedMps, moved: meters, seconds: seconds, confirmed: ok);
+    return ok;
   }
 
   /// Call for every location reading. Returns an event if the state changed.

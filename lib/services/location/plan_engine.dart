@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:libre_location/libre_location.dart' as libre;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -15,6 +16,7 @@ class PlanDecision {
     required this.preset,
     this.driveEvent,
     this.stoppedAt,
+    this.confirmSpeed = false,
   });
 
   /// Upload this reading now.
@@ -32,6 +34,12 @@ class PlanDecision {
   /// With [PlanDriveEvent.ended]: when the car actually stopped (the end is
   /// noticed minutes later). Trips end here, not at the detection.
   final DateTime? stoppedAt;
+
+  /// This reading showed driving speed that couldn't be confirmed yet: take
+  /// one quick GPS reading now and feed it to [PlanEngine.onFix], so a drive
+  /// starts within ~15-20 s instead of at the next reading (minutes away
+  /// before a drive). At most once per [PlanEngine.confirmCooldown].
+  final bool confirmSpeed;
 }
 
 /// All plan rules for one phone, in one place, with saved state.
@@ -53,6 +61,11 @@ class PlanEngine {
 
   final PlanSendPolicy policy;
   final PlanDriveDetector drive;
+
+  /// A phone stuck reporting a speed while still would otherwise ask for a
+  /// GPS reading on every reading.
+  static const confirmCooldown = Duration(minutes: 5);
+  DateTime? _confirmAskedAt;
 
   PlanActivity _reported = PlanActivity.unknown;
   DateTime? _reportedAt;
@@ -112,14 +125,42 @@ class PlanEngine {
     } else {
       post = policy.shouldPost(fix, now, driving: drive.isDriving);
     }
-    return _decision(post, event);
+    var confirm = false;
+    if (drive.unconfirmedDrivingSpeed) {
+      final asked = _confirmAskedAt;
+      if (asked == null ||
+          now.difference(asked) >= confirmCooldown ||
+          now.isBefore(asked)) {
+        confirm = true;
+        _confirmAskedAt = now;
+      }
+    }
+    if (kDebugMode) print(readingLog(drive));
+    return _decision(post, event, confirmSpeed: confirm);
   }
 
-  PlanDecision _decision(bool post, PlanDriveEvent? event) => PlanDecision(
+  /// Debug log line for one reading, e.g.
+  /// `[Plan] reading speed=13.4 m/s moved=180 m in 15 s, confirmed=yes,
+  /// driving=no`.
+  static String readingLog(PlanDriveDetector d) {
+    final c = d.lastCheck;
+    final speed = c.speed == null ? '?' : c.speed!.toStringAsFixed(1);
+    final moved = c.moved == null || c.seconds == null
+        ? 'moved=? (no previous reading)'
+        : 'moved=${c.moved!.round()} m in ${c.seconds!.round()} s';
+    return '[Plan] reading speed=$speed m/s $moved, '
+        'confirmed=${c.confirmed ? 'yes' : 'no'}, '
+        'driving=${d.isDriving ? 'yes' : 'no'}';
+  }
+
+  PlanDecision _decision(bool post, PlanDriveEvent? event,
+          {bool confirmSpeed = false}) =>
+      PlanDecision(
         post: post,
         preset: preset,
         driveEvent: event,
         stoppedAt: event == PlanDriveEvent.ended ? drive.stoppedAt : null,
+        confirmSpeed: confirmSpeed,
       );
 
   /// Whether this phone is on a drive now (sent as `driving`).
@@ -164,6 +205,7 @@ class PlanEngine {
         'prevLng': _prevLng,
         'prevAcc': _prevAcc,
         'prevAt': _prevAt?.millisecondsSinceEpoch,
+        'confirmAskedAt': _confirmAskedAt?.millisecondsSinceEpoch,
       };
 
   void loadJson(Map<String, dynamic> j) {
@@ -184,6 +226,9 @@ class PlanEngine {
     _prevAcc = (j['prevAcc'] as num?)?.toDouble();
     final pa = j['prevAt'];
     _prevAt = pa is int ? DateTime.fromMillisecondsSinceEpoch(pa) : null;
+    final ca = j['confirmAskedAt'];
+    _confirmAskedAt =
+        ca is int ? DateTime.fromMillisecondsSinceEpoch(ca) : null;
   }
 
   /// Loads the saved engine, or a fresh one if nothing valid is saved.

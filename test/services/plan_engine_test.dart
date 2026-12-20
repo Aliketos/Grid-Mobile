@@ -226,6 +226,83 @@ void main() {
     });
   });
 
+  group('Quick GPS reading to confirm a driving speed', () {
+    test('a real drive with readings minutes apart starts on the GPS check',
+        () {
+      final e = PlanEngine();
+      // Before the drive: readings about every 2 min, standing still.
+      e.onFix(_fix(0, _t0), _t0);
+      final t1 = _t0.add(const Duration(minutes: 2));
+      e.onFix(_fix(0, t1), t1);
+      // Pulled away: 30 s of driving since the last reading, 13 m/s, but
+      // only 390 m moved in 2 min 15 s (half of 13 x 135 s is 877 m).
+      final t2 = t1.add(const Duration(seconds: 135));
+      final d = e.onFix(_fix(390, t2, speed: 13, moving: true), t2);
+      expect(d.driveEvent, isNull);
+      expect(d.confirmSpeed, isTrue);
+      // The quick GPS reading, 15 s later and 195 m on, confirms it.
+      final t3 = t2.add(const Duration(seconds: 15));
+      final d2 = e.onFix(_fix(585, t3, speed: 13, moving: true), t3);
+      expect(d2.driveEvent, PlanDriveEvent.started);
+      expect(d2.confirmSpeed, isFalse);
+    });
+
+    test('a stuck speed on a still phone asks at most every 5 min, and '
+        'never drives', () async {
+      final prefs = await SharedPreferences.getInstance();
+      final asks = <int>[];
+      for (var i = 0; i <= 60; i++) {
+        final t = _t0.add(Duration(minutes: i));
+        final e = PlanEngine.load(prefs);
+        final d = e.onFix(_fix(i.isEven ? 0 : 5, t, speed: 13.4), t);
+        if (d.confirmSpeed) {
+          asks.add(i);
+          // The GPS check: same spot, same stuck speed, seconds later.
+          final g = t.add(const Duration(seconds: 15));
+          final d2 = e.onFix(_fix(2, g, speed: 13.4), g);
+          expect(d2.driveEvent, isNull);
+          expect(d2.confirmSpeed, isFalse, reason: 'cooldown');
+        }
+        await e.save(prefs);
+        expect(d.driveEvent, isNull);
+        expect(e.isDriving, isFalse);
+      }
+      expect(asks, [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]);
+    });
+
+    test('no GPS check once confirmed or while driving', () {
+      final e = PlanEngine();
+      final d = _startDrive(e, _t0);
+      expect(d.driveEvent, PlanDriveEvent.started);
+      expect(d.confirmSpeed, isFalse);
+      final t = _t0.add(const Duration(seconds: 15));
+      // Driving: even an unconfirmed reading doesn't ask.
+      expect(e.onFix(_fix(0, t, speed: 13, moving: true), t).confirmSpeed,
+          isFalse);
+    });
+
+    test('no GPS check for slow readings', () {
+      final e = PlanEngine();
+      e.onFix(_fix(0, _t0), _t0);
+      final t = _t0.add(const Duration(minutes: 2));
+      expect(e.onFix(_fix(150, t, speed: 1.4, moving: true), t).confirmSpeed,
+          isFalse);
+    });
+
+    test('debug log line for a reading', () {
+      final e = PlanEngine();
+      e.onFix(_fix(0, _t0, speed: 13.4), _t0);
+      expect(PlanEngine.readingLog(e.drive),
+          '[Plan] reading speed=13.4 m/s moved=? (no previous reading), '
+          'confirmed=no, driving=no');
+      final t = _t0.add(const Duration(seconds: 15));
+      e.onFix(_fix(180, t, speed: 13.4, moving: true), t);
+      expect(PlanEngine.readingLog(e.drive),
+          '[Plan] reading speed=13.4 m/s moved=180 m in 15 s, '
+          'confirmed=yes, driving=yes');
+    });
+  });
+
   group('Drive start and end send right away', () {
     test('drive start and drive end readings are always sent', () {
       final engine = PlanEngine();

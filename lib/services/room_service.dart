@@ -112,36 +112,58 @@ class RoomService {
     });
     // Subscribe to location updates
     _locationManager = locationManager;
-    _locationStreamSub = locationManager.locationStream.listen((location) async {
-      if (_disposed) return;
-      // Always keep `_currentLocation` warm — it's read by callers like
-      // `pingNow()` regardless of whether we choose to post this fix.
-      _currentLocation = location;
-      // Observe fixes even while paused so departure can be confirmed.
-      if (!await this.sharingGuard.allows(location) || _disposed) return;
-      // Defer to the dispatcher's activity-aware throttle. When unset
-      // (very brief window during boot before `main.dart` wires it),
-      // fall through to the old "post every fix" behavior so we don't
-      // black-hole updates.
-      if (locationDispatch == null || locationDispatch!.shouldPost(location)) {
-        var toSend = location;
-        // Plan rules: a cell/Wi-Fi reading can be 20-100 m off. Try one
-        // quick GPS reading (up to ~15 s) and send it instead if it's good.
-        // Driving readings are already GPS, so this is skipped for them.
-        if (locationDispatch?.planRulesEnabled == true &&
-            location.accuracy > planSnapshotAccuracyMeters) {
-          final snap = await locationManager.getGpsSnapshot();
-          if (_disposed) return;
-          if (snap != null &&
-              snap.accuracy <= planSnapshotAccuracyMeters &&
-              isFiniteLatLng(snap.latitude, snap.longitude)) {
-            toSend = snap;
-          }
+    _locationStreamSub =
+        locationManager.locationStream.listen((location) => _onLocation(location));
+  }
+
+  /// One reading from the location service (or a quick GPS reading taken
+  /// to confirm a driving speed, [confirming]).
+  Future<void> _onLocation(LocationUpdate location,
+      {bool confirming = false}) async {
+    if (_disposed) return;
+    // Always keep `_currentLocation` warm - it's read by callers like
+    // `pingNow()` regardless of whether we choose to post this fix.
+    _currentLocation = location;
+    // Observe fixes even while paused so departure can be confirmed.
+    if (!await this.sharingGuard.allows(location) || _disposed) return;
+    // Defer to the dispatcher's activity-aware throttle. When unset
+    // (very brief window during boot before `main.dart` wires it),
+    // fall through to the old "post every fix" behavior so we don't
+    // black-hole updates.
+    final post =
+        locationDispatch == null || locationDispatch!.shouldPost(location);
+    // Plan rules: driving speed the position couldn't confirm yet. Take one
+    // quick GPS reading now instead of waiting minutes for the next one.
+    final confirm = !confirming &&
+        (locationDispatch?.takeSpeedConfirmRequest() ?? false);
+    if (post) {
+      var toSend = location;
+      // Plan rules: a cell/Wi-Fi reading can be 20-100 m off. Try one
+      // quick GPS reading (up to ~15 s) and send it instead if it's good.
+      // Driving readings are already GPS, so this is skipped for them.
+      if (locationDispatch?.planRulesEnabled == true &&
+          location.accuracy > planSnapshotAccuracyMeters) {
+        final snap = await _locationManager.getGpsSnapshot();
+        if (_disposed) return;
+        if (snap != null &&
+            snap.accuracy <= planSnapshotAccuracyMeters &&
+            isFiniteLatLng(snap.latitude, snap.longitude)) {
+          toSend = snap;
         }
-        _handleLocationUpdate(
-            toSend.copyWith(driving: locationDispatch?.planDriving));
       }
-    });
+      _handleLocationUpdate(
+          toSend.copyWith(driving: locationDispatch?.planDriving));
+    }
+    if (confirm) {
+      print('[Plan] unconfirmed driving speed: taking a quick GPS reading');
+      final snap = await _locationManager.getGpsSnapshot();
+      if (_disposed) return;
+      if (snap == null || !isFiniteLatLng(snap.latitude, snap.longitude)) {
+        print('[Plan] no GPS reading to confirm the speed');
+        return;
+      }
+      await _onLocation(snap, confirming: true);
+    }
   }
 
   /// A drive started or ended with no reading in hand (see
