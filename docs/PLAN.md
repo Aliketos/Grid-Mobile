@@ -68,10 +68,12 @@ With nobody looking, a phone uploads a small “latest location” at most every
 
 | What | When | Contents |
 | --- | --- | --- |
-| Latest location | Every 15 min, only if actuallyMoved | Position, time, accuracy, activity, battery |
+| Latest location | Every 15 min (sent from 14 min on), only if actuallyMoved | Position, time, accuracy, activity, battery |
 | Important moment | Immediately | Latest location + the event |
 | History batch | Nightly sync (around 2 am), as ONE encrypted message per room | All detailed readings since the last batch (trips, path) |
 | Still | Nothing | No periodic “still here” messages |
+
+**1 minute of slack.** A latest location may go out from 14 minutes after the last one. Readings don’t land on exact minutes; without the slack, a reading at 14:58 would be skipped and the next chance would be one reading later, turning 15 minutes into 30.
 
 **GPS snapshot for uploads.** Every latest-location upload and every important moment (stopping, arriving, leaving, low battery) uses one quick GPS reading, so the pin lands on the right sidewalk instead of 20–100 m off.
 
@@ -249,6 +251,8 @@ The main limits come from iPhone push rules and from emulators lacking real moti
 
 - The location library runs a foreground service, so the app keeps running while tracking. High-priority pushes arrive promptly.
 - Some manufacturers kill background apps aggressively; the Pixel does not.
+- **Killed app timing.** The foreground service keeps running after the app is swiped away and hands its readings to a background handler that applies the same plan rules. While killed, the handler sets the service’s reading interval itself: **every 15 s during a drive, every 5 min otherwise** (so a drive start is noticed within about 5 minutes, and stops and arrivals go out promptly).
+- **Backup timer while the app is alive.** The handler ignores readings while the app is alive, and only takes over once it gets a reading after the app has died. The library stretches the service interval to as much as 30 min in the background, so with plan rules on the app holds it at **15 min or less** (re-applied every time the library changes its settings: going to the background, activity changes). That guarantees the handler takes over within 15 minutes of the app being killed. Shorter library values (for example while driving) are kept.
 
 **Emulator testing**
 

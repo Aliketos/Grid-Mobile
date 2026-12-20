@@ -14,7 +14,9 @@ const double planSnapshotAccuracyMeters = 20.0;
 /// - First valid fix of a session is always sent.
 /// - Final update when the person stops moving (an "important moment").
 /// - Otherwise a "latest location" goes out at most every 15 minutes, and
-///   only if the phone [actuallyMoved].
+///   only if the phone [actuallyMoved]. The 15 minutes has [latestSlack]
+///   (1 min) of give: readings don't land on exact minutes, and one arriving
+///   at 14:58 must not push the send to the next reading, 15 min later.
 /// - Nothing is ever sent just because time passed while still
 ///   (no "still here" heartbeat).
 ///
@@ -23,11 +25,16 @@ const double planSnapshotAccuracyMeters = 20.0;
 class PlanSendPolicy {
   PlanSendPolicy({
     this.latestInterval = const Duration(minutes: 15),
+    this.latestSlack = const Duration(minutes: 1),
     this.minMoveMeters = 20.0,
   });
 
-  /// Longest gap between "latest location" uploads while moving.
+  /// Target gap between "latest location" uploads while moving.
   final Duration latestInterval;
+
+  /// A latest location may go out this much before [latestInterval]
+  /// (so at 14 min or later), so reading timing can't turn 15 min into 30.
+  final Duration latestSlack;
 
   /// Smallest real move that counts, before accuracy is considered.
   final double minMoveMeters;
@@ -70,8 +77,10 @@ class PlanSendPolicy {
       return true;
     }
 
-    // Latest location: at most every 15 min, and only after a real move.
-    if (now.difference(_lastSentAt!) >= latestInterval && actuallyMoved(fix)) {
+    // Latest location: every 15 min (14 with the slack), only after a real
+    // move.
+    if (now.difference(_lastSentAt!) >= latestInterval - latestSlack &&
+        actuallyMoved(fix)) {
       _record(fix, now);
       return true;
     }

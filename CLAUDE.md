@@ -52,19 +52,20 @@ Key decisions (don't relitigate):
 - `lib/services/location/plan_reading_level.dart` - drive detector, GPS level.
 - `lib/services/location/plan_engine.dart` - both together, state saved to prefs.
 - `lib/services/location/plan_headless.dart` - killed-app (Android) handoff + config.
+- `lib/services/location/plan_heartbeat_cap.dart` - <=15 min service heartbeat while alive.
 - `lib/services/location/location_dispatch.dart` - app side; `android_background_task.dart`
   - killed-app side. Plan rules are behind Developer settings switch `plan_rules_enabled`.
 - Map pins: `lib/screens/map/native_user_markers.dart` (native MapLibre symbols).
 - Test GPX routes: `test_routes/` (normal/ and edge_cases/).
 - Location library source (read only): pub cache `git/libre-location-*`.
 
-## Known open item
-- While the app is in the background the library can stretch the service's reading interval
-  to 30 min (AutoAdapter heartbeat), so the killed-app handler may not get its first reading
-  for a long time. Fix: with plan rules on, the app should keep the service interval at
-  <=5 min (15 s driving) whenever it applies config.
+## Killed-app timing (done)
+- Killed: the handler sets 15 s driving / 5 min otherwise (`plan_headless.dart`).
+- Alive with plan rules on: service heartbeat held at <=15 min as a backup so the handler
+  takes over within 15 min (`plan_heartbeat_cap.dart`, wraps `LibreLocationPlatform.instance`;
+  library not edited). The 15-min send rule has 1 min slack (sends from 14 min).
 
-## Build order after that
+## Build order
 Trip recording + stats, drive trail on map, driving reports (weekly), battery moments,
 driver live stream + Locate, nightly sync / 48 h server, own server, Google activity
 recognition on Android (`reportPlanActivity`), remove unused `lib/widgets/user_map_marker.dart`.

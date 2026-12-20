@@ -60,18 +60,57 @@ void main() {
       }
     });
 
-    test('waits 15 minutes between latest-location uploads', () {
+    test('waits 15 minutes (1 min slack) between latest-location uploads',
+        () {
       final p = PlanSendPolicy();
       p.shouldPost(_fix(_north(0), -73.98), _t0);
-      // Far away but only 14 min later: not yet.
+      // Far away but under 14 min later: not yet.
+      expect(
+          p.shouldPost(_fix(_north(1000), -73.98),
+              _t0.add(const Duration(minutes: 13, seconds: 59))),
+          isFalse);
+      // 14 min (inside the slack) and moved: send.
       expect(
           p.shouldPost(_fix(_north(1000), -73.98),
               _t0.add(const Duration(minutes: 14))),
+          isTrue);
+    });
+
+    test('readings a little under 15 min apart still send every reading',
+        () {
+      // Killed-app style: one reading per check, each landing a bit early.
+      // Without the slack each one would be skipped and sends would come
+      // every 30 min.
+      final p = PlanSendPolicy();
+      var at = _t0;
+      p.shouldPost(_fix(_north(0), -73.98), at);
+      for (var i = 1; i <= 6; i++) {
+        at = at.add(const Duration(minutes: 14, seconds: 58));
+        expect(p.shouldPost(_fix(_north(500.0 * i), -73.98), at), isTrue,
+            reason: 'reading $i');
+      }
+    });
+
+    test('the slack does not skip the actual-move check', () {
+      final p = PlanSendPolicy();
+      p.shouldPost(_fix(_north(0), -73.98), _t0);
+      final at = _t0.add(const Duration(minutes: 14, seconds: 30));
+      expect(p.shouldPost(_fix(_north(10), -73.98), at), isFalse);
+      expect(p.shouldPost(_fix(_north(100), -73.98, moving: false), at),
           isFalse);
-      // 15 min and moved: send.
+    });
+
+    test('the slack is kept after a save and load (killed app)', () {
+      final p = PlanSendPolicy();
+      p.shouldPost(_fix(_north(0), -73.98), _t0);
+      final q = PlanSendPolicy()..loadJson(p.toJson());
       expect(
-          p.shouldPost(_fix(_north(1000), -73.98),
-              _t0.add(const Duration(minutes: 15))),
+          q.shouldPost(_fix(_north(1000), -73.98),
+              _t0.add(const Duration(minutes: 13, seconds: 30))),
+          isFalse);
+      expect(
+          q.shouldPost(_fix(_north(1000), -73.98),
+              _t0.add(const Duration(minutes: 14))),
           isTrue);
     });
 
@@ -102,8 +141,9 @@ void main() {
         final at = _t0.add(Duration(minutes: min));
         if (p.shouldPost(_fix(_north(5.0 * min), -73.98), at)) sentAt ??= at;
       }
-      expect(sentAt, _t0.add(const Duration(minutes: 15)),
-          reason: '75 m from the last sent point once 15 minutes have passed');
+      expect(sentAt, _t0.add(const Duration(minutes: 14)),
+          reason: '70 m from the last sent point once 14 minutes (15 minus '
+              'the slack) have passed');
     });
 
     test('sends one final update when the person stops', () {
@@ -194,7 +234,8 @@ void main() {
       expect(sends, 1);
     });
 
-    test('02 walk to store: uploads at least 15 min apart', () {
+    test('02 walk to store: uploads at least 14 min apart (15 minus slack)',
+        () {
       final pts = _readGpx('test_routes/normal/02_walk_to_store.gpx');
       final p = PlanSendPolicy();
       final sentAt = <DateTime>[];
@@ -205,9 +246,9 @@ void main() {
       expect(sentAt.first, pts.first.$3);
       for (var i = 1; i < sentAt.length; i++) {
         expect(sentAt[i].difference(sentAt[i - 1]).inMinutes,
-            greaterThanOrEqualTo(15));
+            greaterThanOrEqualTo(14));
       }
-      expect(sentAt.length, lessThanOrEqualTo(minutes ~/ 15 + 1));
+      expect(sentAt.length, lessThanOrEqualTo(minutes ~/ 14 + 1));
     });
   });
 }

@@ -27,8 +27,17 @@ Keep this list current whenever a temporary or debug-only change is made.
     the background handler sends nothing (it gets readings even while the app is open, and
     used to send every one of them). When killed, the library reads GPS + cell/Wi-Fi together
     at the service's interval, so the level is set as that interval: 15 s during a drive,
-    5 min otherwise. **Battery-test the 5-minute killed-app interval**; Grid's low preset
-    used up to 30 min.
+    5 min otherwise (`plan_headless.dart`).
+  - **Backup timer while the app is alive** (`plan_heartbeat_cap.dart`, Android only): with plan
+    rules on, the service heartbeat is held at 15 min or less, so the killed-app handler takes
+    over within 15 min of the app being killed. The library's AutoAdapter would otherwise
+    stretch it to 30 min in the background. The library isn't edited: the app wraps
+    `LibreLocationPlatform.instance` and shortens any heartbeat over 15 min on every config
+    change (background, activity, preset). Logs `[Plan] service heartbeat ...` when it does.
+  - **Battery-test both intervals**: the 5-minute killed-app interval and the 15-minute backup
+    while the app is alive. Grid's low preset used up to 30 min.
+  - The 15-minute latest-location rule has 1 minute of slack (`plan_send_policy.dart`,
+    `latestSlack`): a moved phone sends from 14 min on, so check timing can't turn 15 into 30.
   - Known limit while killed: no activity reports, so "walked away from the car" can't be
     seen; the drive ends after 5 min parked instead. Google activity recognition fixes this.
 

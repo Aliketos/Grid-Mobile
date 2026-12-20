@@ -7,6 +7,7 @@ import 'location_service.dart';
 import 'location_update.dart';
 import 'location_service_config.dart';
 import 'plan_headless.dart';
+import 'plan_heartbeat_cap.dart';
 import 'plan_reading_level.dart';
 import 'package:grid_frontend/services/debug_log_service.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
@@ -52,6 +53,10 @@ class LibreLocationService implements LocationService {
         await PlanHeadless.saveStartConfig(
             await SharedPreferences.getInstance(), locationConfig);
       } catch (_) {}
+
+      // Plan rules on: keep the service heartbeat at 15 min or less, so the
+      // killed-app handler takes over within 15 min (Android only).
+      if (Platform.isAndroid) PlanHeartbeatCap.install();
 
       // Use preset API so AutoAdapter manages iOS background survival
       await libre.LibreLocation.start(preset: preset, config: locationConfig);
