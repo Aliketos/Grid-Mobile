@@ -55,6 +55,9 @@ Keep this list current whenever a temporary or debug-only change is made.
     the pin on the other; the badge should appear within seconds of `[Plan] drive started`.
     After the route stops, the drive ends (badge off, trip saved) only after 10 min parked;
     the saved trip still ends at the moment the car stopped.
+  - The emulator can report a stale GPS speed (~30 mph) while standing still. The drive
+    detector ignores a 15+ mph speed unless the position moved to match (`speedConfirmed` in
+    `plan_reading_level.dart`), so this no longer starts a drive or keeps one alive.
   - Fixed while doing this: the killed-app send used the original reading's numbers, so the
     sharper GPS snapshot was never sent. It now sends the snapshot.
   - Not wired yet: the live trail during a drive (needs the driver live stream).

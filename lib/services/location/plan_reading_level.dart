@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:libre_location/libre_location.dart' as libre;
 
 import 'plan_send_policy.dart';
@@ -24,7 +26,13 @@ enum PlanDriveEvent { started, ended }
 ///
 /// Starts on driving evidence: a FRESH activity report of driving (the
 /// caller passes `unknown` for reports older than ~2 minutes, because the
-/// library only reports changes), or GPS speed of about 15 mph or more.
+/// library only reports changes), or GPS speed of about 15 mph or more
+/// that the position confirms ([speedConfirmed]). Evidence also keeps a
+/// drive alive (it resets the parked and walk-away clocks).
+///
+/// A speed alone is never trusted: phones can report a stale speed while
+/// standing still (seen on the emulator: ~30 mph forever), which would
+/// start a drive and keep it alive for good.
 ///
 /// Ends only on real evidence the drive is over:
 /// - parked: motion sensors say not moving for [parkedAfter] (10 min), or
@@ -51,7 +59,14 @@ class PlanDriveDetector {
   final Duration walkAwayAfter;
   final double walkingMaxSpeedMps;
 
+  /// A previous reading older than this can't confirm a speed; the next
+  /// reading has to.
+  static const speedConfirmWithin = Duration(minutes: 2);
+
   bool _driving = false;
+  // Previous reading's position, for confirming speeds.
+  double? _prevLat, _prevLng, _prevAcc;
+  DateTime? _prevAt;
   DateTime? _drivingSince;
   DateTime? _lastEvidenceAt;
   DateTime? _stillSince;
@@ -81,17 +96,60 @@ class PlanDriveDetector {
     _walkingSince = null;
   }
 
+  /// True if [speedMps] is driving speed AND the move from the previous
+  /// reading matches it: the previous reading is under [speedConfirmWithin]
+  /// old, and the distance is at least half of speed x time and more than
+  /// both readings' accuracy combined. Without a position it can't be
+  /// confirmed.
+  bool speedConfirmed({
+    required double? speedMps,
+    required DateTime now,
+    double? lat,
+    double? lng,
+    double? accuracy,
+  }) {
+    if (speedMps == null || speedMps < drivingSpeedMps) return false;
+    final pLat = _prevLat, pLng = _prevLng, pAt = _prevAt;
+    if (lat == null || lng == null || pLat == null || pLng == null) {
+      return false;
+    }
+    if (pAt == null) return false;
+    final seconds = now.difference(pAt).inMilliseconds / 1000.0;
+    if (seconds <= 0 || seconds > speedConfirmWithin.inSeconds) return false;
+    final meters = PlanSendPolicy.haversineMeters(pLat, pLng, lat, lng);
+    final accuracies =
+        math.max(0.0, accuracy ?? 0) + math.max(0.0, _prevAcc ?? 0);
+    return meters >= 0.5 * speedMps * seconds && meters > accuracies;
+  }
+
   /// Call for every location reading. Returns an event if the state changed.
+  /// Pass the reading's position ([lat], [lng], [accuracy]) so a driving
+  /// speed can be checked against the move ([speedConfirmed]).
   PlanDriveEvent? onFix({
     required PlanActivity reported,
     required DateTime now,
     double? speedMps,
     bool? isMoving,
+    double? lat,
+    double? lng,
+    double? accuracy,
   }) {
-    // Only fresh reports and speed count. No "last known activity" memory
-    // here: a stale "driving" could otherwise keep a parked drive alive.
+    // Only fresh reports and confirmed speed count. No "last known
+    // activity" memory here: a stale "driving" could otherwise keep a
+    // parked drive alive.
     _lastFixAt = now;
-    final fastEnough = speedMps != null && speedMps >= drivingSpeedMps;
+    final fastEnough = speedConfirmed(
+        speedMps: speedMps,
+        now: now,
+        lat: lat,
+        lng: lng,
+        accuracy: accuracy);
+    if (lat != null && lng != null && lat.isFinite && lng.isFinite) {
+      _prevLat = lat;
+      _prevLng = lng;
+      _prevAcc = accuracy;
+      _prevAt = now;
+    }
     final evidence = reported == PlanActivity.driving || fastEnough;
 
     if (!_driving) {
@@ -196,6 +254,10 @@ class PlanDriveDetector {
         'still': _stillSince?.millisecondsSinceEpoch,
         'walking': _walkingSince?.millisecondsSinceEpoch,
         'lastFix': _lastFixAt?.millisecondsSinceEpoch,
+        'prevLat': _prevLat,
+        'prevLng': _prevLng,
+        'prevAcc': _prevAcc,
+        'prevAt': _prevAt?.millisecondsSinceEpoch,
       };
 
   void loadJson(Map<String, dynamic> j) {
@@ -208,6 +270,10 @@ class PlanDriveDetector {
     _stillSince = t('still');
     _walkingSince = t('walking');
     _lastFixAt = t('lastFix');
+    _prevLat = (j['prevLat'] as num?)?.toDouble();
+    _prevLng = (j['prevLng'] as num?)?.toDouble();
+    _prevAcc = (j['prevAcc'] as num?)?.toDouble();
+    _prevAt = t('prevAt');
   }
 
   /// Maps the location library's activity names onto the plan's buckets.

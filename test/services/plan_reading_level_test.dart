@@ -6,6 +6,25 @@ import 'package:grid_frontend/services/location/plan_send_policy.dart';
 final _t0 = DateTime.utc(2026, 1, 5, 14);
 DateTime _at(int seconds) => _t0.add(Duration(seconds: seconds));
 
+/// Latitude [meters] north of a base point (~111,132 m per degree).
+double _north(double meters) => 40.75 + meters / 111132.0;
+
+/// One reading at [sec] s, [meters] north, with a GPS [speed].
+PlanDriveEvent? _read(PlanDriveDetector d, int sec, double meters,
+        {double? speed,
+        bool? moving,
+        double acc = 10,
+        PlanActivity reported = PlanActivity.unknown}) =>
+    d.onFix(
+      reported: reported,
+      now: _at(sec),
+      speedMps: speed,
+      isMoving: moving,
+      lat: _north(meters),
+      lng: -73.98,
+      accuracy: acc,
+    );
+
 void main() {
   group('PlanReadingLevel.presetFor', () {
     test('GPS while driving, cell/Wi-Fi otherwise', () {
@@ -33,10 +52,105 @@ void main() {
       expect(d.drivingSince, _t0);
     });
 
-    test('15+ mph starts it even if the library says still', () {
+    test('15+ mph that the move confirms starts it, even if the library '
+        'says still', () {
       final d = PlanDriveDetector();
-      expect(d.onFix(reported: PlanActivity.still, now: _t0, speedMps: 13),
+      expect(_read(d, 0, 0, speed: 13, reported: PlanActivity.still), isNull,
+          reason: 'nothing to confirm the first reading against');
+      expect(_read(d, 15, 195, speed: 13, reported: PlanActivity.still),
           PlanDriveEvent.started);
+    });
+  });
+
+  group('PlanDriveDetector: a speed must match the move', () {
+    test('stuck at 30 mph while standing still: no drive', () {
+      final d = PlanDriveDetector();
+      for (var sec = 0; sec <= 3600; sec += 15) {
+        // GPS jitter of a few meters, speed stuck at 13.4 m/s.
+        expect(_read(d, sec, (sec % 30 == 0) ? 0 : 4, speed: 13.4), isNull,
+            reason: 'at $sec s');
+      }
+      expect(d.isDriving, isFalse);
+    });
+
+    test('a single speed spike: no drive', () {
+      final d = PlanDriveDetector();
+      _read(d, 0, 0, speed: 0.5, moving: true);
+      expect(_read(d, 15, 12, speed: 25, moving: true), isNull);
+      expect(_read(d, 30, 24, speed: 1.4, moving: true), isNull);
+      expect(d.isDriving, isFalse);
+    });
+
+    test('a real drive starts as before (second reading confirms)', () {
+      final d = PlanDriveDetector();
+      expect(_read(d, 0, 0, speed: 13, moving: true), isNull);
+      expect(_read(d, 15, 195, speed: 13, moving: true),
+          PlanDriveEvent.started);
+    });
+
+    test('a slow move under half the speed does not count', () {
+      final d = PlanDriveDetector();
+      _read(d, 0, 0, speed: 13);
+      // 13 m/s for 15 s claims 195 m; half is 97.5 m.
+      expect(_read(d, 15, 95, speed: 13), isNull);
+      expect(_read(d, 30, 195, speed: 13), PlanDriveEvent.started);
+    });
+
+    test('a move inside both readings\' accuracy does not count', () {
+      final d = PlanDriveDetector();
+      // 1 s apart at 13 m/s: 13 m moved, but accuracy 10 + 10 m.
+      _read(d, 0, 0, speed: 13);
+      expect(_read(d, 1, 13, speed: 13), isNull);
+      // With 5 m readings the same move counts.
+      final sharp = PlanDriveDetector();
+      _read(sharp, 0, 0, speed: 13, acc: 5);
+      expect(_read(sharp, 1, 13, speed: 13, acc: 5), PlanDriveEvent.started);
+    });
+
+    test('previous reading over 2 min old: wait for the next to confirm', () {
+      final d = PlanDriveDetector();
+      _read(d, 0, 0);
+      // 3 min later, 2.4 km away at 13 m/s: too old to confirm.
+      expect(_read(d, 180, 2400, speed: 13), isNull);
+      // The next reading, 15 s later, confirms it.
+      expect(_read(d, 195, 2595, speed: 13), PlanDriveEvent.started);
+    });
+
+    test('a speed without a position never counts', () {
+      final d = PlanDriveDetector();
+      expect(d.onFix(reported: PlanActivity.unknown, now: _t0, speedMps: 20),
+          isNull);
+      expect(d.onFix(reported: PlanActivity.unknown, now: _at(15), speedMps: 20),
+          isNull);
+      expect(d.isDriving, isFalse);
+    });
+
+    test('stuck speed after parking: the drive still ends after 10 min', () {
+      final d = PlanDriveDetector();
+      _read(d, 0, 0, speed: 13, moving: true);
+      _read(d, 15, 195, speed: 13, moving: true);
+      expect(d.isDriving, isTrue);
+      // Parked at 195 m from 30 s on; GPS speed stuck at 13 m/s.
+      PlanDriveEvent? ended;
+      int? endedAt;
+      for (var sec = 30; sec <= 30 + 900; sec += 15) {
+        final e = _read(d, sec, 195, speed: 13, moving: false);
+        if (e == PlanDriveEvent.ended) {
+          ended = e;
+          endedAt = sec;
+          break;
+        }
+      }
+      expect(ended, PlanDriveEvent.ended);
+      expect(endedAt, 30 + 600);
+      expect(d.stoppedAt, _at(30));
+    });
+
+    test('the previous reading survives save and load (killed app)', () {
+      final a = PlanDriveDetector();
+      _read(a, 0, 0, speed: 13);
+      final b = PlanDriveDetector()..loadJson(a.toJson());
+      expect(_read(b, 15, 195, speed: 13), PlanDriveEvent.started);
     });
   });
 
@@ -192,8 +306,8 @@ void main() {
       d.onMotion(isMoving: false, now: _at(60));
       d.tick(_at(700));
       expect(d.isDriving, isFalse);
-      expect(d.onFix(reported: PlanActivity.unknown, now: _at(900), speedMps: 15),
-          PlanDriveEvent.started);
+      expect(_read(d, 900, 0, speed: 15), isNull);
+      expect(_read(d, 915, 225, speed: 15), PlanDriveEvent.started);
     });
   });
 

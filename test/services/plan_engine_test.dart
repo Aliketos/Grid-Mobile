@@ -22,6 +22,15 @@ LocationUpdate _fix(double metersNorth, DateTime at,
       isMoving: moving,
     );
 
+/// Starts a drive the way a real one starts: two readings 15 s apart at
+/// 13 m/s that moved to match (a speed alone doesn't count). Returns the
+/// decision for the second reading, at [at].
+PlanDecision _startDrive(PlanEngine e, DateTime at, {double atMeters = 0}) {
+  final before = at.subtract(const Duration(seconds: 15));
+  e.onFix(_fix(atMeters - 195, before, speed: 13, moving: true), before);
+  return e.onFix(_fix(atMeters, at, speed: 13, moving: true), at);
+}
+
 /// A killed-app drive as the service delivers it: readings every 15 s,
 /// speed from GPS, "moving" = speed > 0.5 m/s, no activity reports.
 List<LocationUpdate> _killedDrive() {
@@ -89,10 +98,25 @@ void main() {
       expect(stoppedAt, parkedAt);
     });
 
+    test('killed app: a stationary phone stuck at 30 mph never drives',
+        () async {
+      final prefs = await SharedPreferences.getInstance();
+      for (var i = 0; i <= 240; i++) {
+        final t = _t0.add(Duration(seconds: 15 * i));
+        // Load, decide, save every reading, like the background handler.
+        final e = PlanEngine.load(prefs);
+        final d = e.onFix(_fix(i.isEven ? 0 : 3, t, speed: 13.4), t,
+            endDriveAfterSilence: PlanHeadless.silenceEndsDriveAfter);
+        await e.save(prefs);
+        expect(d.driveEvent, isNull, reason: 'reading $i');
+        expect(d.preset, libre.TrackingPreset.low);
+      }
+    });
+
     test('mid-drive state survives a restart', () async {
       final prefs = await SharedPreferences.getInstance();
       final a = PlanEngine();
-      a.onFix(_fix(0, _t0, speed: 13, moving: true), _t0);
+      _startDrive(a, _t0);
       expect(a.preset, libre.TrackingPreset.high);
       await a.save(prefs);
       final b = PlanEngine.load(prefs);
@@ -113,7 +137,7 @@ void main() {
 
     test('killed app: a drive with no readings for 10 min ends', () {
       final e = PlanEngine();
-      e.onFix(_fix(0, _t0, speed: 13, moving: true), _t0);
+      _startDrive(e, _t0);
       final later = _t0.add(const Duration(minutes: 11));
       final d = e.onFix(_fix(5000, later), later,
           endDriveAfterSilence: PlanHeadless.silenceEndsDriveAfter);
@@ -123,7 +147,7 @@ void main() {
 
     test('open app: a quiet stretch alone does not end a drive', () {
       final e = PlanEngine();
-      e.onFix(_fix(0, _t0, speed: 13, moving: true), _t0);
+      _startDrive(e, _t0);
       final later = _t0.add(const Duration(minutes: 11));
       final d = e.onFix(_fix(0, later, moving: true), later);
       expect(d.driveEvent, isNull);
@@ -281,7 +305,7 @@ void main() {
       final engine = PlanEngine();
       engine.onFix(_fix(0, _t0), _t0); // first send
       final start = _t0.add(const Duration(minutes: 10));
-      final d = engine.onFix(_fix(0, start, speed: 13, moving: true), start);
+      final d = _startDrive(engine, start);
       expect(d.driveEvent, PlanDriveEvent.started);
       expect(d.post, isTrue);
       // 14 min after the first send but only 4 after the drive start.
@@ -296,7 +320,7 @@ void main() {
     test('a drive end with no reading (timer) is left to the app to send',
         () {
       final engine = PlanEngine();
-      engine.onFix(_fix(0, _t0, speed: 13, moving: true), _t0);
+      _startDrive(engine, _t0);
       final parked = _t0.add(const Duration(seconds: 15));
       engine.onFix(_fix(200, parked), parked);
       expect(engine.tick(parked.add(const Duration(minutes: 6))).driveEvent,

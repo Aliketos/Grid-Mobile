@@ -147,7 +147,8 @@ The weekly card shows **Drives #**, **Total mi #** and **Top speed #**, all comp
 
 | Rule | Value |
 | --- | --- |
-| Trip starts | A fresh report of driving (within 2 min), or GPS speed of about 15 mph or more; GPS turns on immediately |
+| Trip starts | A fresh report of driving (within 2 min), or GPS speed of about 15 mph or more that the position confirms (see Speed check); GPS turns on immediately |
+| Speed check | A GPS speed of 15+ mph only counts as driving evidence if the position moved to match: the distance from the previous reading is at least half of speed × time and more than both readings’ accuracy combined. If the previous reading is older than \~2 min, speed alone doesn’t count; the next reading has to confirm it. Applies to starting a drive and to keeping one alive (evidence resets the parked and walk-away clocks). A fresh “driving” activity report still counts by itself. Reason: phones can report a stale speed while standing still (seen on the emulator: \~30 mph forever), which started a drive and kept it alive for good |
 | Trip ends | Parked: motion sensors say not moving for 10+ min (checked on a timer, since a parked phone may send no readings; long lights and drive-thru lines don’t end a drive), or walked away: walking reported and a known speed under \~5 mph for 2+ min. The end is noticed after that wait, but the trip ends where and when the car stopped (see Recording) |
 | Slow traffic | Once a trip is in progress, low speed alone never ends it, and a reading without a speed can’t confirm walking. GPS stays on for the whole drive |
 | Merge | A new drive merges into the previous trip if it starts within 10 minutes of that trip’s actual stop time, however the trip ended (parked, walk-away, or silent) |

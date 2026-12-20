@@ -97,6 +97,9 @@ class PlanEngine {
           now: now,
           speedMps: speed,
           isMoving: fix.isMoving,
+          lat: fix.latitude,
+          lng: fix.longitude,
+          accuracy: fix.accuracy,
         ) ??
         silenceEvent;
     // Drive start and end are important moments: send right away, so

@@ -38,7 +38,7 @@ Key decisions (don't relitigate):
   (>max(20 m, accuracy)); important moments (stopped, drive start/end, battery saver on,
   battery <=10%) send right away. GPS snapshot when a reading is worse than 20 m.
 - GPS (high preset) for the whole drive; cell/Wi-Fi (low) otherwise. Drive starts on a fresh
-  driving report or >=15 mph; ends after 10 min parked or 2 min confirmed walking;
+  driving report or >=15 mph confirmed by the move; ends after 10 min parked or 2 min confirmed walking;
   the trip itself ends where/when the car stopped.
 - Viewing: driver streams every 15 s to the viewer (with peak speed); Locate button (60 s
   cooldown, auto-press once per person per session on an obvious zoom).
