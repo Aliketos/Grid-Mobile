@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
+import 'package:grid_frontend/widgets/driving_report_modal.dart';
 import 'package:intl/intl.dart';
 import 'package:grid_frontend/models/contact_display.dart';
 import 'package:grid_frontend/providers/user_location_provider.dart';
@@ -1183,6 +1184,18 @@ class _ContactProfileModalState extends State<ContactProfileModal> {
                       lat: position.latitude,
                       lng: position.longitude,
                     ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ActionTile(
+            icon: Icons.directions_car_rounded,
+            label: context.l10n.drivesAction,
+            onTap: () => DrivingReportModal.show(
+              context,
+              userId: widget.contact.userId,
+              userName: widget.contact.displayName,
+            ),
           ),
         ),
         const SizedBox(width: 10),

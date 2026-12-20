@@ -56,6 +56,10 @@ Key decisions (don't relitigate):
 - `lib/services/location/location_dispatch.dart` - app side; `android_background_task.dart`
   - killed-app side. Plan rules are behind Developer settings switch `plan_rules_enabled`.
 - Map pins: `lib/screens/map/native_user_markers.dart` (native MapLibre symbols).
+- Trips: `lib/services/trips/` (math, recorder, `m.grid.trip` message, sender),
+  `lib/repositories/trip_repository.dart`; trail `lib/screens/map/native_drive_trails.dart`;
+  report `lib/widgets/driving_report_modal.dart`. New UI strings need all 22 ARB files
+  (`test/l10n` fails otherwise).
 - Test GPX routes: `test_routes/` (normal/ and edge_cases/).
 - Location library source (read only): pub cache `git/libre-location-*`.
 
@@ -66,6 +70,7 @@ Key decisions (don't relitigate):
   library not edited). The 15-min send rule has 1 min slack (sends from 14 min).
 
 ## Build order
-Trip recording + stats, drive trail on map, driving reports (weekly), battery moments,
-driver live stream + Locate, nightly sync / 48 h server, own server, Google activity
+Done: trip recording + stats, drive trail after a drive (15 min), weekly driving reports.
+Next: car badge on pins + instant update on drive start, battery moments, driver live stream
++ Locate (also brings the live trail), nightly sync / 48 h server, own server, Google activity
 recognition on Android (`reportPlanActivity`), remove unused `lib/widgets/user_map_marker.dart`.

@@ -70,6 +70,9 @@ import 'grid_map_style.dart';
 import 'maplibre_camera_facade.dart';
 import 'marker_projection.dart';
 import 'native_user_markers.dart';
+import 'native_drive_trails.dart';
+import 'package:grid_frontend/repositories/trip_repository.dart';
+import 'package:grid_frontend/services/database_service.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
 
 // Helper class to return both zoom and center point
@@ -138,6 +141,9 @@ class _MapTabState extends State<MapTab>
   final Map<String, String> _markerNames = {};
   final Set<String> _markerNameLookups = {};
   Timer? _markerRefreshTimer;
+  // Orange trails of family drives that ended in the last 15 minutes.
+  NativeDriveTrails? _driveTrails;
+  StreamSubscription<String>? _tripChangesSub;
   String? _styleJson;
   bool _isDarkStyle = false;
   final GlobalKey _mapKeyForSize = GlobalKey();
@@ -646,6 +652,8 @@ class _MapTabState extends State<MapTab>
     _subscreenProvider?.removeListener(_onSubscreenChanged);
     _mlController?.removeListener(_onMaplibreCameraChanged);
     _markerRefreshTimer?.cancel();
+    _tripChangesSub?.cancel();
+    _driveTrails = null;
     _nativeMarkers?.dispose();
     _mapStateSub?.cancel();
     _mapStateSub = null;
@@ -1336,6 +1344,20 @@ class _MapTabState extends State<MapTab>
     _onMarkerTap(userId, loc.position);
   }
 
+  /// Redraws the orange trails of family drives from the last 15 minutes.
+  Future<void> _refreshDriveTrails() async {
+    final trails = _driveTrails;
+    if (trails == null || !mounted || !_isMapReady) return;
+    try {
+      final trips = await TripRepository(DatabaseService()).othersEndedSince(
+          DateTime.now().subtract(NativeDriveTrails.showFor));
+      if (!mounted || _driveTrails != trails) return;
+      await trails.show(trips);
+    } catch (e) {
+      print('[Trail] refresh failed: $e');
+    }
+  }
+
   /// Push the latest contact locations, selection and avatars to the
   /// in-map pins. Cheap to call often: pins are only repainted when their
   /// look changes.
@@ -1599,6 +1621,7 @@ class _MapTabState extends State<MapTab>
                               controller,
                               onTap: _onNativeMarkerTap,
                             );
+                            _driveTrails = NativeDriveTrails(controller);
                           },
                           onStyleLoadedCallback: () {
                             print('[SMART ZOOM] Style loaded — map ready');
@@ -1608,14 +1631,22 @@ class _MapTabState extends State<MapTab>
                             // A style (re)load wipes all map symbols and
                             // images, so rebuild the contact pins.
                             _nativeMarkers?.reset();
+                            _driveTrails?.reset();
                             _mlController?.setSymbolIconAllowOverlap(true);
                             _mlController?.setSymbolIconIgnorePlacement(true);
                             _syncNativeMarkers();
+                            _refreshDriveTrails();
+                            _tripChangesSub ??= TripRepository.changes
+                                .listen((_) => _refreshDriveTrails());
                             // Re-check every minute so pins turn gray when a
-                            // location goes stale, even with no new updates.
+                            // location goes stale, even with no new updates,
+                            // and drive trails go away after 15 minutes.
                             _markerRefreshTimer ??= Timer.periodic(
                               const Duration(minutes: 1),
-                              (_) => _syncNativeMarkers(),
+                              (_) {
+                                _syncNativeMarkers();
+                                _refreshDriveTrails();
+                              },
                             );
 
                             if (!_initialZoomCalculated) {

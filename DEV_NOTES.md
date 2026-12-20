@@ -40,6 +40,16 @@ Keep this list current whenever a temporary or debug-only change is made.
     `latestSlack`): a moved phone sends from 14 min on, so check timing can't turn 15 into 30.
   - Known limit while killed: no activity reports, so "walked away from the car" can't be
     seen; the drive ends after 5 min parked instead. Google activity recognition fixes this.
+  - **Trip recording, drive trail, driving report** (`lib/services/trips/`,
+    `lib/repositories/trip_repository.dart`, `native_drive_trails.dart`,
+    `driving_report_modal.dart`): trips are only recorded while the plan rules switch is on
+    (they hang off the plan's drive start/end). The trail and report still show trips that
+    other phones send. Database version 4 -> 5 adds the `Trips` and `TripPoints` tables.
+    Logs: `adb logcat | findstr Trip`.
+  - **Drive translations were written by Claude** for all 22 languages (keys starting
+    `drives`). Have native speakers check them before a real release.
+  - Not wired yet: the car badge on pins (`UserPinSpec.isDriving`) and an instant location
+    update when a drive starts; the live trail during a drive (needs the driver live stream).
 
 ## Debug-only by design (safe to keep)
 

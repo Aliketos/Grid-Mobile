@@ -12,6 +12,9 @@ import 'plan_engine.dart';
 import 'plan_headless.dart';
 import 'plan_reading_level.dart';
 import 'plan_send_policy.dart';
+import '../database_service.dart';
+import '../../repositories/trip_repository.dart';
+import '../trips/trip_recorder.dart';
 
 /// User-facing "Sharing mode" — maps to a `libre_location` preset plus a
 /// throttling profile inside [LocationDispatch].
@@ -163,13 +166,36 @@ class LocationDispatch {
 
   /// Applies a plan decision's reading level, logs drive changes, and
   /// saves the engine so the background handler continues from here.
-  void _onPlanDecision(PlanDecision d) {
+  void _onPlanDecision(PlanDecision d, {LocationUpdate? fix}) {
     final event = d.driveEvent;
     if (event != null) print('[Plan] drive ${event.name}');
     if (d.preset != PlanReadingLevel.override) {
       unawaited(_applyPlanPreset(d.preset));
     }
     unawaited(_savePlan());
+    if (event != null || fix != null) _recordTrip(event, fix);
+  }
+
+  // Trip recording runs one step at a time, in reading order.
+  Future<void> _tripChain = Future.value();
+
+  /// Records the drive (see [TripRecorder]); a finished trip goes out on
+  /// [TripEvents.finished] for RoomService to send.
+  void _recordTrip(PlanDriveEvent? event, LocationUpdate? fix) {
+    _tripChain = _tripChain.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final recorder =
+            TripRecorder(TripRepository(DatabaseService()), prefs);
+        if (event != null) {
+          final trip = await recorder.onDriveEvent(event);
+          if (trip != null) TripEvents.add(trip);
+        }
+        if (fix != null) await recorder.onFix(fix);
+      } catch (e) {
+        print('[Trip] recording failed: $e');
+      }
+    });
   }
 
   Future<void> _savePlan() async {
@@ -302,7 +328,7 @@ class LocationDispatch {
 
     if (_planRules) {
       final decision = _engine.onFix(fix, DateTime.now());
-      _onPlanDecision(decision);
+      _onPlanDecision(decision, fix: fix);
       return decision.post;
     }
 

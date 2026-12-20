@@ -6,6 +6,8 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:matrix/matrix.dart';
 import 'package:flutter/services.dart';
 import 'package:grid_frontend/l10n/l10n.dart';
+import 'package:grid_frontend/services/trips/trip_recorder.dart' show selfTripUserId;
+import 'package:grid_frontend/widgets/driving_report_modal.dart';
 import 'package:grid_frontend/services/user_service.dart';
 import 'package:grid_frontend/widgets/user_avatar_bloc.dart';
 
@@ -360,6 +362,26 @@ class _ProfileModalState extends State<ProfileModal> {
                             ),
                           ),
                         ],
+                      ),
+                    ),
+                    SizedBox(height: 16),
+                    // This phone's own recorded drives.
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        icon: Icon(Icons.directions_car_rounded, size: 18),
+                        label: Text(context.l10n.drivesMine),
+                        style: OutlinedButton.styleFrom(
+                          padding: EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                        ),
+                        onPressed: () => DrivingReportModal.show(
+                          context,
+                          userId: selfTripUserId,
+                          userName: context.l10n.drivesMine,
+                        ),
                       ),
                     ),
                   ],

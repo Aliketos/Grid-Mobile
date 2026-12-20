@@ -8,6 +8,7 @@ import 'package:grid_frontend/services/secure_storage_provider.dart';
 import 'package:grid_frontend/repositories/location_repository.dart';
 import 'package:grid_frontend/repositories/location_history_repository.dart';
 import 'package:grid_frontend/repositories/room_location_history_repository.dart';
+import 'package:grid_frontend/repositories/trip_repository.dart';
 import 'package:grid_frontend/repositories/room_repository.dart';
 import 'package:grid_frontend/repositories/user_repository.dart';
 import 'package:grid_frontend/repositories/sharing_preferences_repository.dart';
@@ -72,7 +73,7 @@ class DatabaseService {
 
     return await openDatabase(
       path,
-      version: 4,  // Increment version for new RoomLocationHistory table
+      version: 5,  // 5: Trips + TripPoints (trip recording)
       onCreate: (db, version) async {
         await _initializeEncryptionKey();
         await UserRepository.createTables(db);
@@ -83,6 +84,7 @@ class DatabaseService {
         await SharingPreferencesRepository.createTable(db);
         await UserKeysRepository.createTable(db);
         await MapIconRepository.createTable(db);
+        await TripRepository.createTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -93,6 +95,9 @@ class DatabaseService {
         }
         if (oldVersion < 4) {
           await RoomLocationHistoryRepository.createTable(db);
+        }
+        if (oldVersion < 5) {
+          await TripRepository.createTables(db);
         }
       },
     );
@@ -230,7 +235,7 @@ class DatabaseService {
   /// Clear all data from the database
   Future<void> clearAllData() async {
     final db = await database;
-    final tables = ['Users', 'UserLocations', 'LocationHistory', 'Rooms', 'SharingPreferences', 'UserKeys', 'MapIcons'];
+    final tables = ['Users', 'UserLocations', 'LocationHistory', 'Rooms', 'SharingPreferences', 'UserKeys', 'MapIcons', 'Trips', 'TripPoints'];
     for (final table in tables) {
       await db.delete(table);
     }

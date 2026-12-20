@@ -1,6 +1,9 @@
 import 'package:grid_frontend/repositories/location_repository.dart';
 import 'package:grid_frontend/repositories/location_history_repository.dart';
 import 'package:grid_frontend/repositories/room_location_history_repository.dart';
+import 'package:grid_frontend/repositories/trip_repository.dart';
+import 'package:grid_frontend/services/database_service.dart';
+import 'package:grid_frontend/services/trips/trip_models.dart' show Trip;
 import 'package:grid_frontend/utilities/message_parser.dart';
 import 'package:grid_frontend/utilities/lat_lng_validation.dart';
 import 'package:grid_frontend/models/user_location.dart';
@@ -206,6 +209,8 @@ class MessageProcessor {
       } else if (_isMapIconEvent(msgType)) {
         // Handle map icon events
         await _handleMapIconEvent(roomId, messageData);
+      } else if (msgType == Trip.msgtype) {
+        await _handleTripMessage(messageData);
       } else if (msgType == 'm.location') {
         print('[Message Processing] Processing location message from ${decryptedEvent.senderId}');
         // Attempt to parse location message
@@ -219,6 +224,25 @@ class MessageProcessor {
     return null;
   }
 
+
+  /// A family member's finished drive (summary + simplified path).
+  Future<void> _handleTripMessage(Map<String, dynamic> messageData) async {
+    final sender = messageData['sender'] as String?;
+    final content = messageData['content'];
+    if (sender == null || content is! Map) return;
+    final trip = Trip.fromMessageContent(Map<String, dynamic>.from(content),
+        userId: sender);
+    if (trip == null) {
+      print('[Trip] ignored a malformed trip from $sender');
+      return;
+    }
+    try {
+      await TripRepository(DatabaseService()).saveReceived(trip);
+      print('[Trip] saved ${trip.id} from $sender');
+    } catch (e) {
+      print('[Trip] could not save trip from $sender: $e');
+    }
+  }
 
   /// Handle location message if it's detected
   Future<void> _handleLocationMessageIfAny(Map<String, dynamic> messageData, String roomId) async {

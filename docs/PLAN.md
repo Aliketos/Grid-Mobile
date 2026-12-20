@@ -153,19 +153,23 @@ The weekly card shows **Drives #**, **Total mi #** and **Top speed #**, all comp
 **Recording** (on the phone, during a trip)
 
 - Each point stores time, latitude/longitude, GPS speed, accuracy and heading (about 30–40 bytes).
-- On battery: a point about every 50 m. Charging: about every 1 s.
+- On battery: a point about every 50 m. Charging: every reading the location service delivers (about every 5 s with the app open, 15 s while killed; about 1 s only once the live stream exists, while someone is viewing).
+- The reading just before the drive was noticed (if under 6 min old) becomes the trip’s first point, so the trail starts where the car did, not where it reached 15 mph. The last reading becomes the end point.
+- Points are kept on the phone (encrypted, 28 days); the drive survives the app being killed or reopened mid-drive.
 
 **Cleaning before stats**
 
 - Drop points with accuracy worse than \~30 m.
 - Drop impossible jumps (implied speed over \~120 mph).
-- Top speed must be sustained for 5+ seconds across several points.
+- Top speed must be sustained for 5+ seconds across several points (the lowest speed of any run of 2+ readings spanning 5 s; the best such run wins).
+- Distance only counts once the car is 25 m from the last counted point, so GPS jitter between close readings doesn’t add phantom distance.
 
 **Stats and display**
 
 - Per trip: distance, duration, top speed, start and end place. Weekly totals run Monday to Sunday.
 - Labeled “Drives” and “Total mi” (not “miles driven”), since bus and train rides may be counted.
 - Trip summary and its simplified path upload when the trip ends (see Drive trails).
+- Start and end place: the nearest town from the app’s offline place list (no network lookup).
 
 **Path display for viewers**
 
@@ -282,13 +286,17 @@ Every drive draws an orange trail from its starting point to the car, live while
 
 **Path simplification:** before sending, drop points that add no shape (straight stretches need only their ends). The phone keeps the full-detail path for stats.
 
+**Trip message (`m.grid.trip`).** One encrypted message per room: trip id, start and end time, distance, top speed, and the simplified path (points within 15 m of the line dropped; coordinates rounded to about 1 m; at most 1,500 points). It goes only to rooms that would get a location update right now (same sharing windows, pause, incognito and at-home checks, judged at the trip’s end point), never to linked agents. A merged trip (gas stop) keeps its id, so its re-upload replaces the first copy. Receivers keep it 28 days and drop it when the contact is removed.
+
+**Built so far:** the trail after a drive ends (from the trip message) and the driving report. The live trail during a drive waits for the driver live stream.
+
 **History**
 
 | View | Shows | Built from |
 | --- | --- | --- |
 | Location history | A day timeline: places visited with arrival and leave times, and drives between them | Latest-location uploads, GPS snapshots, important moments, trip uploads |
 | Trip history | List of drives: start and end place, time, distance, duration, top speed; tap to see the orange path on the map | Trip-end uploads |
-| Driving report | Weeks listed as This week, Last week, Dec 7 – 13, Nov 30 – Dec 6 (Monday to Sunday); this week fills in day by day; each week shows Drives, Total mi, Top speed and per-drive details | Trip summaries |
+| Driving report | Weeks listed as This week, Last week, Dec 7 – 13, Nov 30 – Dec 6 (Monday to Sunday); this week fills in day by day; each week shows Drives, Total mi, Top speed and per-drive details; tapping a drive shows its orange path. Opened from **Drives** on a person’s card, or **My drives** on your own profile. Distance follows the speed-unit setting (mi for mph, km otherwise) | Trip summaries |
 
 - Walking paths in history are sparse (uploads every 15 min), so history shows walks as places and times, not detailed walking routes.
 - Retention: 28 days of location history, paths and driving reports, kept on phones only.

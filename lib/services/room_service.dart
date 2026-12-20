@@ -12,6 +12,10 @@ import 'package:grid_frontend/repositories/room_repository.dart';
 import 'package:grid_frontend/repositories/location_repository.dart';
 import 'package:grid_frontend/repositories/location_history_repository.dart';
 import 'package:grid_frontend/repositories/room_location_history_repository.dart';
+import 'package:grid_frontend/repositories/trip_repository.dart';
+import 'package:grid_frontend/services/trips/trip_recorder.dart' show TripEvents;
+import 'package:grid_frontend/services/trips/trip_sender.dart';
+import 'package:grid_frontend/services/trips/trip_models.dart' show Trip;
 import 'package:grid_frontend/repositories/sharing_preferences_repository.dart';
 import 'package:grid_frontend/repositories/map_icon_repository.dart';
 import 'package:grid_frontend/services/database_service.dart';
@@ -63,6 +67,7 @@ class RoomService {
   LocationDispatch? locationDispatch;
 
   StreamSubscription<LocationUpdate>? _locationStreamSub;
+  StreamSubscription<Trip>? _tripSub;
   Timer? _agentRetryTimer;
   bool _disposed = false;
   bool get isDisposed => _disposed;
@@ -82,6 +87,17 @@ class RoomService {
     unawaited(linkedAgents.retryPendingChanges());
     _agentRetryTimer = Timer.periodic(const Duration(seconds: 60), (_) {
       unawaited(linkedAgents.retryPendingChanges());
+    });
+    // A drive just ended: send its trip (summary + path) to family rooms.
+    _tripSub = TripEvents.finished.listen((trip) async {
+      if (_disposed) return;
+      await sendTripToRooms(
+        client: client,
+        users: userService,
+        agents: linkedAgents,
+        trip: trip,
+        isPaused: () => _disposed || (locationDispatch?.isPaused ?? false),
+      );
     });
     // Subscribe to location updates
     _locationStreamSub = locationManager.locationStream.listen((location) async {
@@ -120,6 +136,8 @@ class RoomService {
     _agentRetryTimer?.cancel();
     _locationStreamSub?.cancel();
     _locationStreamSub = null;
+    _tripSub?.cancel();
+    _tripSub = null;
     _locationUpdateTimer?.cancel();
     _locationUpdateTimer = null;
     _pendingLocation = null;
@@ -696,6 +714,12 @@ class RoomService {
           print("User $userId has no other rooms, cleaning up user data and location");
           // Remove user's location data
           await locationRepository.deleteUserLocations(userId);
+          // And the drives they shared with us.
+          try {
+            await TripRepository(DatabaseService()).deleteUser(userId);
+          } catch (e) {
+            print("Trip cleanup failed for $userId: $e");
+          }
           
           // Track that we removed this user
           removedUserIds.add(userId);

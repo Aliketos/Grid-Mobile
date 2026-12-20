@@ -5,6 +5,11 @@ import 'matrix_http_client.dart';
 import 'location/location_sharing_guard.dart';
 import 'location/plan_engine.dart';
 import 'location/plan_headless.dart';
+import 'location/plan_reading_level.dart' show PlanDriveEvent;
+import 'trips/trip_models.dart' show Trip;
+import 'trips/trip_recorder.dart';
+import 'trips/trip_sender.dart';
+import 'package:grid_frontend/repositories/trip_repository.dart';
 import 'location/plan_send_policy.dart' show planSnapshotAccuracyMeters;
 import 'package:libre_location/libre_location.dart' as libre;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -170,18 +175,20 @@ Future<void> processBackgroundLocation(
 }
 
 /// Runs the same plan rules the app uses (see [PlanHeadless]). Returns the
-/// reading to send (possibly a sharper GPS snapshot), or null to skip it.
+/// reading to send (possibly a sharper GPS snapshot) or null to skip it,
+/// and a trip to send if a drive just ended (see [TripRecorder]).
 /// With plan rules off this returns [fix] unchanged: Grid's behavior.
-Future<LocationUpdate?> _applyPlanRules(LocationUpdate fix) async {
+Future<(LocationUpdate?, Trip?)> _applyPlanRules(LocationUpdate fix) async {
+  Trip? trip;
   try {
     final prefs = await SharedPreferences.getInstance();
     // Another isolate (the app) may have written since this one cached.
     await prefs.reload();
-    if (!(prefs.getBool('plan_rules_enabled') ?? false)) return fix;
+    if (!(prefs.getBool('plan_rules_enabled') ?? false)) return (fix, null);
     final now = DateTime.now();
     if (PlanHeadless.mainIsHandling(prefs, now)) {
       // The app is running and applying the rules to its own readings.
-      return null;
+      return (null, null);
     }
     final engine = PlanEngine.load(prefs);
     final decision = engine.onFix(fix, now,
@@ -189,17 +196,33 @@ Future<LocationUpdate?> _applyPlanRules(LocationUpdate fix) async {
     await engine.save(prefs);
     final event = decision.driveEvent;
     if (event != null) print('[Plan/headless] drive ${event.name}');
+    trip = await _recordTrip(prefs, event, fix);
     await PlanHeadless.applyLevel(prefs, decision.preset);
-    if (!decision.post) return null;
+    if (!decision.post) return (null, trip);
     if (fix.accuracy > planSnapshotAccuracyMeters) {
       final snap = await _gpsSnapshot(fix);
-      if (snap != null) return snap;
+      if (snap != null) return (snap, trip);
     }
-    return fix;
+    return (fix, trip);
   } catch (e) {
     // Never lose a reading to a plan bug: fall back to Grid's behavior.
     print('[Plan/headless] rules failed, sending as before: $e');
-    return fix;
+    return (fix, trip);
+  }
+}
+
+/// Trip recording while killed, same as the app's (state in prefs + DB).
+Future<Trip?> _recordTrip(
+    SharedPreferences prefs, PlanDriveEvent? event, LocationUpdate fix) async {
+  try {
+    final recorder = TripRecorder(TripRepository(DatabaseService()), prefs);
+    Trip? trip;
+    if (event != null) trip = await recorder.onDriveEvent(event);
+    await recorder.onFix(fix);
+    return trip;
+  } catch (e) {
+    print('[Trip/headless] recording failed: $e');
+    return null;
   }
 }
 
@@ -280,10 +303,10 @@ Future<void> _processBackgroundLocationBody(
     // Check before opening Matrix or its database. This also protects a
     // headless cold start at home when no platform geofence event fires.
     if (!await LocationSharingGuard.instance.allows(location)) return;
-    // Plan rules (when switched on) decide whether this reading is sent.
-    final planned = await _applyPlanRules(location);
-    if (planned == null) return;
-    location = planned;
+    // Plan rules (when switched on) decide whether this reading is sent,
+    // and record drives.
+    final (planned, finishedTrip) = await _applyPlanRules(location);
+    if (planned == null && finishedTrip == null) return;
     // Reuse cached instances if available
     if (_cachedClient == null) {
       print('[HeadlessTask] 🔄 Initializing Matrix client (first run)');
@@ -337,6 +360,19 @@ Future<void> _processBackgroundLocationBody(
     );
 
     final agents = LinkedAgentService(_cachedClient!);
+    if (finishedTrip != null) {
+      await sendTripToRooms(
+        client: _cachedClient!,
+        users: userService,
+        agents: agents,
+        trip: finishedTrip,
+      );
+    }
+    if (planned == null) {
+      agents.dispose();
+      return;
+    }
+    location = planned;
     // Process rooms and send updates
     List<Room> rooms = _cachedClient!.rooms;
     print("Grid: Found ${rooms.length} total rooms to process");

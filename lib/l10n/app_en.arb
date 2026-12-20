@@ -3699,5 +3699,69 @@
     "description": "All caps label for the optional sharing-window name"
   },
   "contactsWindowNameHint": "e.g. Work hours",
-  "contactsSaveChanges": "Save changes"
+  "contactsSaveChanges": "Save changes",
+  "drivesAction": "Drives",
+  "drivesMine": "My drives",
+  "@drivesAction": {
+    "description": "Button on a person's card that opens their driving report"
+  },
+  "drivesTitle": "Driving report",
+  "drivesThisWeek": "This week",
+  "drivesLastWeek": "Last week",
+  "drivesWeekRange": "{start} – {end}",
+  "@drivesWeekRange": {
+    "description": "A Monday-to-Sunday week, e.g. Dec 7 – 13",
+    "placeholders": {
+      "start": {"type": "String"},
+      "end": {"type": "String"}
+    }
+  },
+  "drivesStatDrives": "Drives",
+  "drivesStatTotalMi": "Total mi",
+  "drivesStatTotalKm": "Total km",
+  "@drivesStatTotalMi": {
+    "description": "Weekly total distance in miles. Not 'miles driven': bus and train rides may count."
+  },
+  "drivesStatTopSpeed": "Top speed",
+  "drivesNoneThisWeek": "No drives yet this week.",
+  "drivesEmpty": "No drives in the last 28 days.",
+  "drivesMiles": "{value} mi",
+  "@drivesMiles": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "drivesKilometers": "{value} km",
+  "@drivesKilometers": {
+    "placeholders": {
+      "value": {"type": "String"}
+    }
+  },
+  "drivesMinutes": "{minutes} min",
+  "@drivesMinutes": {
+    "placeholders": {
+      "minutes": {"type": "int"}
+    }
+  },
+  "drivesHoursMinutes": "{hours} h {minutes} min",
+  "@drivesHoursMinutes": {
+    "placeholders": {
+      "hours": {"type": "int"},
+      "minutes": {"type": "int"}
+    }
+  },
+  "drivesFromTo": "{from} → {to}",
+  "@drivesFromTo": {
+    "placeholders": {
+      "from": {"type": "String"},
+      "to": {"type": "String"}
+    }
+  },
+  "drivesUnknownPlace": "Unknown place",
+  "drivesTopSpeedShort": "top {speed}",
+  "@drivesTopSpeedShort": {
+    "placeholders": {
+      "speed": {"type": "String"}
+    }
+  }
 }
