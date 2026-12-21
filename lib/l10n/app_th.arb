@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} ชม. {minutes} นาที",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "สถานที่ไม่ทราบ",
-  "drivesTopSpeedShort": "สูงสุด {speed}"
+  "drivesTopSpeedShort": "สูงสุด {speed}",
+  "liveViewLive": "สด",
+  "liveViewPeak": "สด · สูงสุด {speed}",
+  "liveViewUnavailable": "ไม่สามารถรับการอัปเดตสดได้ อัปเดตล่าสุด {ago}"
 }

@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours}시간 {minutes}분",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "알 수 없는 장소",
-  "drivesTopSpeedShort": "최고 {speed}"
+  "drivesTopSpeedShort": "최고 {speed}",
+  "liveViewLive": "실시간",
+  "liveViewPeak": "실시간 · 최고 {speed}",
+  "liveViewUnavailable": "실시간 업데이트를 받을 수 없습니다. 마지막 업데이트 {ago}."
 }

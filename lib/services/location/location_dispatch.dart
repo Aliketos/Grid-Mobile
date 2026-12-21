@@ -128,12 +128,24 @@ class LocationDispatch {
     return wanted;
   }
 
+  /// Re-applies the current reading level, so a change to
+  /// [PlanHeartbeatCap.liveBoost] takes effect now.
+  Future<void> reapplyPreset() =>
+      _setPresetIfTracking(PlanReadingLevel.override ?? _mode.preset);
+
   /// Records a send made for a [driveMoments] event, so the 15-minute rule
   /// counts from it.
   void notePlanSend(LocationUpdate fix) {
     if (!_planRules) return;
     _engine.recordSent(fix, DateTime.now());
     unawaited(_savePlan());
+  }
+
+  void _noteRestoredDrive() {
+    if (_engine.announceRestoredDrive()) {
+      print('[Plan] drive in progress restored: next reading goes out '
+          'with driving=true');
+    }
   }
 
   /// Turns the plan's sending rules on or off, and remembers the choice.
@@ -144,6 +156,7 @@ class LocationDispatch {
     if (enabled) {
       await prefs.reload();
       _engine = PlanEngine.load(prefs);
+      _noteRestoredDrive();
       _startPlanDriveTimer();
       await _applyPlanPreset(_engine.preset);
       await _stampPlanAlive();
@@ -290,6 +303,7 @@ class LocationDispatch {
       // Picks up where the app (or the background handler) left off.
       await prefs.reload();
       _engine = PlanEngine.load(prefs);
+      _noteRestoredDrive();
       _startPlanDriveTimer();
       await _stampPlanAlive();
       // Takes effect when tracking starts (LibreLocationService reads it).
@@ -354,6 +368,10 @@ class LocationDispatch {
 
   /// Returns true if [fix] should be posted to Matrix. Records the post
   /// for distance/interval bookkeeping when true.
+  /// Whether the last [shouldPost] that said yes was a plan-rule important
+  /// moment (see [PlanDecision.important]).
+  bool lastPostImportant = false;
+
   bool shouldPost(LocationUpdate fix) {
     if (_sharingState.isPaused) return false;
 
@@ -365,9 +383,11 @@ class LocationDispatch {
     // anchored to the last *real* position (complements the send-path guard).
     if (!isFiniteLatLng(fix.latitude, fix.longitude)) return false;
 
+    lastPostImportant = false;
     if (_planRules) {
       final decision = _engine.onFix(fix, DateTime.now());
       _speedConfirmWanted = decision.confirmSpeed;
+      lastPostImportant = decision.post && decision.important;
       _onPlanDecision(decision, fix: fix);
       return decision.post;
     }

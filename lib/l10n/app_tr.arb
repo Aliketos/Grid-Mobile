@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} sa {minutes} dk",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Bilinmeyen yer",
-  "drivesTopSpeedShort": "en yüksek {speed}"
+  "drivesTopSpeedShort": "en yüksek {speed}",
+  "liveViewLive": "CANLI",
+  "liveViewPeak": "CANLI · EN YÜKSEK {speed}",
+  "liveViewUnavailable": "Canlı güncellemeler alınamıyor. Son güncelleme {ago}."
 }

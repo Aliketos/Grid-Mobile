@@ -74,7 +74,44 @@ Keep this list current whenever a temporary or debug-only change is made.
     `[Plan] unconfirmed driving speed: taking a quick GPS reading`. Not in release builds.
   - Fixed while doing this: the killed-app send used the original reading's numbers, so the
     sharper GPS snapshot was never sent. It now sends the snapshot.
-  - Not wired yet: the live trail during a drive (needs the driver live stream).
+  - **Live viewing, Phase 1** (`lib/services/live/`): viewer leases, the driver's 15 s stream
+    with peak speed, the drive so far, the live trail. Only with plan rules on (the driver
+    streams only during a plan drive). Logs: `adb logcat | findstr Live`
+    (`[Live] lease published for`, `[Live] lease from ... started`, `[Live] point sent`,
+    `[Live] GPS every second: on`, `[Live/headless] read lease state`,
+    `[Live] lease permission:`, `[Live] could not decrypt a message from`).
+    Two-emulator test: plan rules on for the driver; play a GPX drive there; open the app on
+    the viewer and open the driver's card: "LIVE · PEAK ..." within ~15 s, the pin moves every
+    15 s, the orange trail starts at the trip start. Then swipe the driver's app away: the
+    stream should continue within 60 s (checks every 60 s idle, 15 s while watched).
+  - Leases are room state (`m.grid.live_lease`), read by the swiped-away handler with a
+    direct state request (no sync, no to-device reading). Only live points travel as
+    encrypted to-device messages. For rooms made before this, the room's creator (any
+    member allowed to change power levels) must run this build once before the other
+    person can post a lease there; until then the viewer logs `[Live] no room to ask ... in:
+    <room>: my power level 0, posting a lease needs 50` (each room tried, and why) and tries
+    again 15 s later. Both sides use `LeasePermission` (`lease_permission.dart`). The library
+    keeps power levels out of memory until a room is fully loaded, so the check loads it
+    (`postLoad`) or asks the server: the round-2 bug was the viewer skipping rooms whose power
+    levels weren't in memory.
+    Every Grid room is logged as `[Live] lease permission: <room> (direct|group) granted /
+    alreadyAllowed / skipped (why) / failed (error)`; failures retry 30 s, 1, 2, 4, 8 min,
+    then every 10 min (`retrying ... in N s`).
+    A `could not decrypt` line on the viewer means the live points aren't readable: note it.
+  - Grid's 10 m duplicate filter (`RoomService.skipAsTooSmallMove`) lets plan-rule important
+    moments through (stop, drive start/end, the drive keep-alive; flag `LocationUpdate.important`,
+    never sent or stored). Log: `📍 Important moment: sending though only moved 0.0m`.
+  - Car badge round 3 fixes. Driver: every send logs `[Plan] sent location driving=true to !room`;
+    a reply to a location request used to go out with no flag and turned viewers' badges off.
+    A restored drive logs `[Plan] drive in progress restored: next reading goes out with
+    driving=true`, then `[Plan] drive restored at startup: sending driving=true now`. A reading
+    delivered twice at startup (tracking start + the map's one-off reading) logs
+    `[Plan] same reading delivered twice, ignored`. Viewer: `[Live] restored saved driving
+    flags for N person(s)` at start (prefs key `device_status_driving_v1`), and
+    `[Live] badge on|off for @x: <reason>` on every change.
+  - Not built yet: Locate button (Phase 2), the push backup for leases (needs our own server),
+    the car icon animating along the trail. Live translations (`liveView*` keys) were written
+    by Claude; have native speakers check them.
 
 ## Debug-only by design (safe to keep)
 
@@ -86,6 +123,13 @@ Keep this list current whenever a temporary or debug-only change is made.
   `MainActivity.kt`). Emulators have no real motion sensors, so the location
   library thinks a GPX route is "stationary". The switch forces "moving". It only
   appears in debug builds on an emulator, is never saved, and resets on restart.
+  While it's on (plan rules on), it also takes a quick GPS reading every 30 s and feeds
+  it to the plan engine (`EmulatorMotionOverride.quickReading`, set by `RoomService` only
+  when `kDebugMode`; log `[Emulator] quick GPS reading for the plan engine`). Reason: after
+  a drive ends the plan drops to the low (cell/Wi-Fi) level, which gets no locations on an
+  emulator, so the next drive was never noticed until a restart. Real phones get cell/Wi-Fi
+  readings, so this is never needed there; the switch can't turn on outside a debug build
+  on an emulator (test: `test/services/debug/emulator_quick_reading_test.dart`).
 
 ## Environment
 

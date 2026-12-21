@@ -57,6 +57,8 @@ Key decisions (don't relitigate):
 - `lib/services/location/location_dispatch.dart` - app side; `android_background_task.dart`
   - killed-app side. Plan rules are behind Developer settings switch `plan_rules_enabled`.
 - Map pins: `lib/screens/map/native_user_markers.dart` (native MapLibre symbols).
+- Live viewing: `lib/services/live/` (leases as `m.grid.live_lease` room state, driver
+  stream as to-device, viewer); lease power level for older rooms `live_lease_grant.dart`.
 - Trips: `lib/services/trips/` (math, recorder, `m.grid.trip` message, sender),
   `lib/repositories/trip_repository.dart`; trail `lib/screens/map/native_drive_trails.dart`;
   report `lib/widgets/driving_report_modal.dart`. New UI strings need all 22 ARB files
@@ -73,6 +75,9 @@ Key decisions (don't relitigate):
 ## Build order
 Done: trip recording + stats, drive trail after a drive (15 min), weekly driving reports,
 car badge on pins + instant update on drive start/end.
-Next: battery moments, driver live stream
-+ Locate (also brings the live trail), nightly sync / 48 h server, own server, Google activity
-recognition on Android (`reportPlanActivity`), remove unused `lib/widgets/user_map_marker.dart`.
+Built, being tested: driver live stream + live trail (Phase 1).
+Next: Locate (Phase 2), battery moments, nightly sync / 48 h server, own server, Google activity
+recognition on Android (`reportPlanActivity`), remove unused `lib/widgets/user_map_marker.dart`,
+dead man's switch notification during drives ("Location sharing paused. Tap to resume", quiet,
+rescheduled about 2 min ahead on every reading), and for the iPhone version: end a drive at the
+next wake-up if it had no reading for 10+ min (both in PLAN.md's platform notes).

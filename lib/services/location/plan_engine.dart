@@ -17,6 +17,7 @@ class PlanDecision {
     this.driveEvent,
     this.stoppedAt,
     this.confirmSpeed = false,
+    this.important = false,
   });
 
   /// Upload this reading now.
@@ -40,6 +41,10 @@ class PlanDecision {
   /// starts within ~15-20 s instead of at the next reading (minutes away
   /// before a drive). At most once per [PlanEngine.confirmCooldown].
   final bool confirmSpeed;
+
+  /// [post] is an important moment (stopped, drive start/end, the drive's
+  /// 15-minute keep-alive): it goes out even if the phone barely moved.
+  final bool important;
 }
 
 /// All plan rules for one phone, in one place, with saved state.
@@ -119,12 +124,27 @@ class PlanEngine {
     // viewers see the car badge appear and go (the message carries
     // `driving`).
     final bool post;
+    final bool important;
     if (event != null) {
       policy.recordSent(fix, now);
       post = true;
+      important = true;
     } else {
-      post = policy.shouldPost(fix, now, driving: drive.isDriving);
+      var p = policy.shouldPost(fix, now, driving: drive.isDriving);
+      var imp = p && policy.lastPostImportant;
+      if (_announceRestoredDrive && drive.isDriving && !p) {
+        // A drive picked up from saved state (app restarted mid-drive) had
+        // no "drive started" send this session: send one now so viewers
+        // get the car badge without waiting up to 15 min.
+        policy.recordSent(fix, now);
+        p = true;
+        imp = true;
+        print('[Plan] drive restored at startup: sending driving=true now');
+      }
+      post = p;
+      important = imp;
     }
+    _announceRestoredDrive = false;
     var confirm = false;
     if (drive.unconfirmedDrivingSpeed) {
       final asked = _confirmAskedAt;
@@ -136,7 +156,7 @@ class PlanEngine {
       }
     }
     if (kDebugMode) print(readingLog(drive));
-    return _decision(post, event, confirmSpeed: confirm);
+    return _decision(post, event, confirmSpeed: confirm, important: important);
   }
 
   /// Debug log line for one reading, e.g.
@@ -154,8 +174,9 @@ class PlanEngine {
   }
 
   PlanDecision _decision(bool post, PlanDriveEvent? event,
-          {bool confirmSpeed = false}) =>
+          {bool confirmSpeed = false, bool important = false}) =>
       PlanDecision(
+        important: important,
         post: post,
         preset: preset,
         driveEvent: event,
@@ -170,6 +191,16 @@ class PlanEngine {
   /// [tick] changed the drive with no reading in hand).
   void recordSent(LocationUpdate fix, DateTime now) =>
       policy.recordSent(fix, now);
+
+  bool _announceRestoredDrive = false;
+
+  /// Call after loading saved state at app start: if a drive is in
+  /// progress, the next reading is sent (driving=true) as an important
+  /// moment. Returns whether a drive was restored.
+  bool announceRestoredDrive() {
+    _announceRestoredDrive = drive.isDriving;
+    return _announceRestoredDrive;
+  }
 
   PlanDecision onMotion(bool isMoving, DateTime now) {
     policy.onMotionChanged(isMoving);

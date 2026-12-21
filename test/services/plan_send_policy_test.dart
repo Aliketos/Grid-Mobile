@@ -191,6 +191,43 @@ void main() {
           reason: 'only once');
     });
 
+    test('the stop update is an important moment (beats the 10 m filter)',
+        () {
+      final p = PlanSendPolicy();
+      p.shouldPost(_fix(_north(0), -73.98), _t0);
+      expect(p.lastPostImportant, isFalse, reason: 'first fix is routine');
+      p.onMotionChanged(false);
+      // Stopped right where the last update was sent (0 m moved).
+      expect(
+          p.shouldPost(_fix(_north(0), -73.98, moving: false),
+              _t0.add(const Duration(minutes: 3))),
+          isTrue);
+      expect(p.lastPostImportant, isTrue);
+      // A routine 15-minute update after a real move is not.
+      expect(
+          p.shouldPost(_fix(_north(500), -73.98),
+              _t0.add(const Duration(minutes: 20))),
+          isTrue);
+      expect(p.lastPostImportant, isFalse);
+    });
+
+    test('a drive keep-alive without a move is important; with one, not', () {
+      final p = PlanSendPolicy();
+      p.shouldPost(_fix(_north(0), -73.98), _t0);
+      expect(
+          p.shouldPost(_fix(_north(0), -73.98, moving: false),
+              _t0.add(const Duration(minutes: 15)),
+              driving: true),
+          isTrue);
+      expect(p.lastPostImportant, isTrue);
+      expect(
+          p.shouldPost(_fix(_north(900), -73.98),
+              _t0.add(const Duration(minutes: 30)),
+              driving: true),
+          isTrue);
+      expect(p.lastPostImportant, isFalse);
+    });
+
     test('a stop before anything was sent does not add an extra send', () {
       final p = PlanSendPolicy();
       p.onMotionChanged(false);

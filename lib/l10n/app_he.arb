@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} ש׳ {minutes} דק׳",
   "drivesFromTo": "{from} ← {to}",
   "drivesUnknownPlace": "מקום לא ידוע",
-  "drivesTopSpeedShort": "מרבית {speed}"
+  "drivesTopSpeedShort": "מרבית {speed}",
+  "liveViewLive": "חי",
+  "liveViewPeak": "חי · שיא {speed}",
+  "liveViewUnavailable": "לא ניתן לקבל עדכונים חיים. עדכון אחרון {ago}."
 }

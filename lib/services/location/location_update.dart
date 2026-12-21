@@ -23,6 +23,11 @@ class LocationUpdate {
   /// can show the car badge. Null when plan rules are off (unknown).
   final bool? driving;
 
+  /// Plan rules only, never sent or stored: an important moment (stopped,
+  /// drive start/end, the drive's 15-minute keep-alive, battery moments).
+  /// It goes out even if the phone barely moved since the last send.
+  final bool important;
+
   const LocationUpdate({
     required this.latitude,
     required this.longitude,
@@ -35,6 +40,7 @@ class LocationUpdate {
     this.batteryLevel,
     this.isCharging,
     this.driving,
+    this.important = false,
   });
 
   /// Create a LocationUpdate from a map (for serialization).
@@ -85,6 +91,7 @@ class LocationUpdate {
     double? batteryLevel,
     bool? isCharging,
     bool? driving,
+    bool? important,
   }) {
     return LocationUpdate(
       latitude: latitude ?? this.latitude,
@@ -98,6 +105,7 @@ class LocationUpdate {
       batteryLevel: batteryLevel ?? this.batteryLevel,
       isCharging: isCharging ?? this.isCharging,
       driving: driving ?? this.driving,
+      important: important ?? this.important,
     );
   }
 

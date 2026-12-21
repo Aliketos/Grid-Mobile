@@ -70,6 +70,7 @@ class PlanSendPolicy {
   /// without a real move (a long standstill in traffic), so viewers' car
   /// badge (which drops after 20 min with no message) stays on mid-drive.
   bool shouldPost(LocationUpdate fix, DateTime now, {bool driving = false}) {
+    lastPostImportant = false;
     // First fix of the session.
     if (_lastSent == null || _lastSentAt == null) {
       _record(fix, now);
@@ -80,19 +81,29 @@ class PlanSendPolicy {
     if (_justStopped) {
       _justStopped = false;
       _record(fix, now);
+      lastPostImportant = true;
       return true;
     }
 
     // Latest location: every 15 min (14 with the slack), only after a real
     // move; during a drive, even without one.
-    if (now.difference(_lastSentAt!) >= latestInterval - latestSlack &&
-        (driving || actuallyMoved(fix))) {
-      _record(fix, now);
-      return true;
+    if (now.difference(_lastSentAt!) >= latestInterval - latestSlack) {
+      final moved = actuallyMoved(fix);
+      if (driving || moved) {
+        // Mid-drive without a real move: the keep-alive for the car badge,
+        // which must go out even though the position barely changed.
+        lastPostImportant = !moved;
+        _record(fix, now);
+        return true;
+      }
     }
 
     return false;
   }
+
+  /// Whether the last [shouldPost] that returned true was an important
+  /// moment (the stop update, or a drive keep-alive without a move).
+  bool lastPostImportant = false;
 
   /// Records a send decided outside these rules (an important moment such
   /// as a drive start or end), so the 15-minute timer and the "moved" check

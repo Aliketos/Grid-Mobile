@@ -10,6 +10,8 @@ import 'trips/trip_models.dart' show Trip;
 import 'trips/trip_recorder.dart';
 import 'trips/trip_sender.dart';
 import 'package:grid_frontend/repositories/trip_repository.dart';
+import 'live/live_driver.dart';
+import 'live/live_driver_state.dart';
 import 'location/plan_send_policy.dart' show planSnapshotAccuracyMeters;
 import 'package:libre_location/libre_location.dart' as libre;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -237,6 +239,54 @@ Future<(LocationUpdate?, Trip?)> _applyPlanRules(LocationUpdate fix) async {
   }
 }
 
+/// Live viewing while killed: true during a drive when it's time to check
+/// the server for viewing requests (every 60 s, 15 s while one is active)
+/// or someone is watching. Never while the app itself is running.
+Future<bool> _liveWorkDue() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    if (!(prefs.getBool('plan_rules_enabled') ?? false)) return false;
+    final now = DateTime.now();
+    if (PlanHeadless.mainIsHandling(prefs, now)) return false;
+    if (!PlanEngine.load(prefs).isDriving) return false;
+    final s = await LiveDriverState.load(prefs);
+    return s.checkDue(now) || s.leases.anyActive(now);
+  } catch (e) {
+    print('[Live/headless] check failed: $e');
+    return false;
+  }
+}
+
+/// Reads viewers' lease state from the server when due (a direct state
+/// request, no sync), then sends a live point to any
+/// viewer when one is due (same [LiveDriver] as the app).
+Future<void> _runLive(Client client, UserService users,
+    LinkedAgentService agents, LocationUpdate fix) async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final driver = LiveDriver(
+      client: client,
+      users: users,
+      agents: agents,
+      trips: TripRepository(DatabaseService()),
+      prefs: prefs,
+    );
+    final s = await LiveDriverState.load(prefs);
+    final now = DateTime.now();
+    if (s.checkDue(now)) {
+      s.lastCheckAt = now;
+      await s.save(prefs);
+      final leases = await LiveDriver.leasesFromServer(client);
+      await driver.applyLeases(leases, at: fix);
+      print('[Live/headless] read lease state (${leases.length} lease(s))');
+    }
+    await driver.onReading(fix, driving: true);
+  } catch (e) {
+    print('[Live/headless] failed: $e');
+  }
+}
+
 /// Trip recording while killed, same as the app's (state in prefs + DB).
 Future<Trip?> _recordTrip(
     SharedPreferences prefs, PlanDriveEvent? event, LocationUpdate fix,
@@ -342,7 +392,9 @@ Future<void> _processBackgroundLocationBody(
     // Plan rules (when switched on) decide whether this reading is sent,
     // and record drives.
     final (planned, finishedTrip) = await _applyPlanRules(location);
-    if (planned == null && finishedTrip == null) return;
+    // Live viewing during a drive: check for requests, stream if watched.
+    final liveDue = await _liveWorkDue();
+    if (planned == null && finishedTrip == null && !liveDue) return;
     // Reuse cached instances if available
     if (_cachedClient == null) {
       print('[HeadlessTask] 🔄 Initializing Matrix client (first run)');
@@ -396,6 +448,9 @@ Future<void> _processBackgroundLocationBody(
     );
 
     final agents = LinkedAgentService(_cachedClient!);
+    if (liveDue) {
+      await _runLive(_cachedClient!, userService, agents, location);
+    }
     if (finishedTrip != null) {
       await sendTripToRooms(
         client: _cachedClient!,

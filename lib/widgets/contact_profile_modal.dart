@@ -12,6 +12,7 @@ import 'package:grid_frontend/providers/user_location_provider.dart';
 import 'package:grid_frontend/services/in_app_notifier.dart';
 import 'package:grid_frontend/services/units_controller.dart';
 import 'package:grid_frontend/services/user_device_status_cache.dart';
+import 'package:grid_frontend/services/live/live_viewer.dart';
 import 'package:grid_frontend/utilities/time_ago_formatter.dart';
 import 'package:grid_frontend/blocs/contacts/contacts_bloc.dart';
 import 'package:grid_frontend/blocs/contacts/contacts_event.dart';
@@ -844,6 +845,9 @@ class _ContactProfileModalState extends State<ContactProfileModal> {
           charging: status?.isCharging ?? false,
         ),
         _FreshnessPill(label: updatedLabel, band: freshness),
+        // Live viewing: "LIVE - PEAK 52 MPH", or "Can't get live updates".
+        _LiveViewLine(
+            userId: widget.contact.userId, lastTimestamp: loc?.timestamp),
       ],
     );
   }
@@ -2191,6 +2195,60 @@ class _FreshnessPill extends StatelessWidget {
         border: Border.all(color: color.withOpacity(0.25), width: 1),
       ),
       child: GridMono(label, size: 10, color: color, letterSpacing: 0.08),
+    );
+  }
+}
+
+/// Live viewing status for a driver being watched: a "LIVE - PEAK 52 MPH"
+/// pill while live points arrive, or "Can't get live updates. Last update
+/// 5m ago." when they stop. Nothing when not watching.
+class _LiveViewLine extends StatelessWidget {
+  const _LiveViewLine({required this.userId, this.lastTimestamp});
+
+  final String userId;
+  final String? lastTimestamp;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: LiveViewState.instance,
+      builder: (context, _) {
+        final state = LiveViewState.instance;
+        final now = DateTime.now();
+        final l10n = context.l10n;
+        final c = context.gridColors;
+        if (state.isUnavailable(userId, now)) {
+          return Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              l10n.liveViewUnavailable(
+                  TimeAgoFormatter.format(lastTimestamp)),
+              style: TextStyle(fontSize: 12, color: c.text3),
+            ),
+          );
+        }
+        if (!state.isLive(userId, now)) return const SizedBox.shrink();
+        final peak = formatSpeed(state.entryFor(userId)?.peak,
+            UnitsController.instance.speedUnit);
+        final label =
+            peak == null ? l10n.liveViewLive : l10n.liveViewPeak(peak);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: c.driving.withOpacity(0.14),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: c.driving.withOpacity(0.25), width: 1),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.sensors_rounded, size: 12, color: c.driving),
+              const SizedBox(width: 5),
+              GridMono(label, size: 10, color: c.driving, letterSpacing: 0.08),
+            ],
+          ),
+        );
+      },
     );
   }
 }

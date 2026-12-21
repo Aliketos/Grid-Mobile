@@ -336,6 +336,7 @@ class SyncManager with ChangeNotifier {
       await _processQueuedOperations();
       _scheduleFirstStartupNudge();
       unawaited(roomService.relaxLegacyRoomRotation());
+      roomService.liveLeaseGrant.start();
     } catch (e) {
       print("[SyncManager] Error during initialization: $e");
       _setSyncState(SyncState.error);

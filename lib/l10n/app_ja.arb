@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours}時間{minutes}分",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "不明な場所",
-  "drivesTopSpeedShort": "最高 {speed}"
+  "drivesTopSpeedShort": "最高 {speed}",
+  "liveViewLive": "ライブ",
+  "liveViewPeak": "ライブ · 最高 {speed}",
+  "liveViewUnavailable": "ライブ更新を取得できません。最終更新 {ago}。"
 }

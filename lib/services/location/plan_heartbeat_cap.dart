@@ -40,10 +40,26 @@ class PlanHeartbeatCap {
   static int capSeconds(int sec) =>
       active && sec > aliveMaxHeartbeatSec ? aliveMaxHeartbeatSec : sec;
 
+  /// Someone is watching this phone's drive (live viewing): GPS about
+  /// every second, for an accurate peak speed (plan: "Driving, someone
+  /// viewing: best GPS, about every 1 s"). Set by the app's live driver;
+  /// re-apply the preset after changing it.
+  static bool liveBoost = false;
+
   static libre.NativeConfig apply(libre.NativeConfig c) {
+    var out = c;
     final capped = capSeconds(c.heartbeatInterval);
-    if (capped == c.heartbeatInterval) return c;
-    return c.copyWith(heartbeatInterval: capped);
+    if (capped != c.heartbeatInterval) {
+      out = out.copyWith(heartbeatInterval: capped);
+    }
+    if (active && liveBoost) {
+      out = out.copyWith(
+        intervalMs: 1000,
+        distanceFilter: 0,
+        accuracy: libre.Accuracy.high,
+      );
+    }
+    return out;
   }
 
   /// Wraps the current platform once. Safe to call again.

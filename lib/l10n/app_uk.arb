@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} год {minutes} хв",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Невідоме місце",
-  "drivesTopSpeedShort": "макс. {speed}"
+  "drivesTopSpeedShort": "макс. {speed}",
+  "liveViewLive": "НАЖИВО",
+  "liveViewPeak": "НАЖИВО · МАКС. {speed}",
+  "liveViewUnavailable": "Не вдається отримати оновлення наживо. Останнє оновлення {ago}."
 }

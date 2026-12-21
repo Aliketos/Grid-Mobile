@@ -43,6 +43,7 @@ import 'package:grid_frontend/services/subscription_service.dart';
 import 'package:grid_frontend/services/sync_manager.dart';
 import 'package:grid_frontend/services/user_service.dart';
 import 'package:grid_frontend/services/user_device_status_cache.dart';
+import 'package:grid_frontend/services/live/live_viewer.dart';
 import 'package:grid_frontend/styles/grid_colors.dart';
 import 'package:grid_frontend/styles/tokens.dart';
 import 'package:grid_frontend/utilities/lat_lng_validation.dart';
@@ -231,6 +232,8 @@ class _MapTabState extends State<MapTab>
     MapCameraSignals.resetRequested.addListener(_onResetSignal);
     // Car badges follow each person's latest `driving` flag.
     UserDeviceStatusCache.instance.addListener(_onDeviceStatusChanged);
+    // Live trails grow with each live point.
+    LiveViewState.instance.addListener(_onLiveViewChanged);
 
     // Inline contact profile sheet — rendered as part of the map's
     // own Stack rather than as a modal route so the map remains
@@ -647,6 +650,7 @@ class _MapTabState extends State<MapTab>
     _mapMoveTimer?.cancel();
     MapCameraSignals.resetRequested.removeListener(_onResetSignal);
     UserDeviceStatusCache.instance.removeListener(_onDeviceStatusChanged);
+    LiveViewState.instance.removeListener(_onLiveViewChanged);
     HomeLocationSignals.changed.removeListener(_onHomeLocationSignal);
     ContactSheetController.instance.removeListener(_onSheetChanged);
     WidgetsBinding.instance.removeObserver(this);
@@ -1356,10 +1360,16 @@ class _MapTabState extends State<MapTab>
       final trips = await TripRepository(DatabaseService()).othersEndedSince(
           DateTime.now().subtract(NativeDriveTrails.showFor));
       if (!mounted || _driveTrails != trails) return;
-      await trails.show(trips);
+      // Plus live trails of drivers being watched right now.
+      await trails.show(
+          [...trips, ...LiveViewState.instance.liveTrails(DateTime.now())]);
     } catch (e) {
       print('[Trail] refresh failed: $e');
     }
+  }
+
+  void _onLiveViewChanged() {
+    if (mounted) _refreshDriveTrails();
   }
 
   void _onDeviceStatusChanged() {

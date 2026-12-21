@@ -86,10 +86,10 @@ With nobody looking, a phone uploads a small “latest location” at most every
 
 Cost: GPS runs about 2–10 s per 15 min (about 1% of the time), a small fraction of a percent of battery per hour, and the send shares the upload’s radio wake-up.
 
-**Important moments** (sent immediately, with a visible notification where it matters):
+**Important moments** (sent immediately, with a visible notification where it matters). They always go out, even when the phone moved less than 10 m since the last send (Grid’s own duplicate filter doesn’t apply to them); so does the drive’s 15-minute keep-alive during a standstill. Built for: stopping, drive start/end, the keep-alive; battery moments must be marked the same way when built.
 
 - Trip started and trip ended (includes the driving flag, so viewers know who is driving)
-  - Built: every location message carries `driving: true/false` while plan rules are on. The reading where a drive starts or ends is always sent. When the change is noticed without a reading in hand (the parked timer, a motion change), the app takes a quick GPS reading (or uses the last one if under 10 min old) and sends it. A change in the flag is sent even when the phone moved less than 10 m. The 15-minute timer counts from these sends.
+  - Built: every location message carries `driving: true/false` while plan rules are on. The reading where a drive starts or ends is always sent. When the change is noticed without a reading in hand (the parked timer, a motion change), the app takes a quick GPS reading (or uses the last one if under 10 min old) and sends it. A change in the flag is sent even when the phone moved less than 10 m. The 15-minute timer counts from these sends. Every location message carries the flag, whatever sent it (also replies to a location request and the send when someone joins). If the app restarts mid-drive, the drive is picked up from saved state and the next reading goes out right away with `driving: true`. Viewers save each person’s latest flag and send time, so the badge survives the viewer’s own restart (the 20-minute rule still applies).
 - Arriving at or leaving a saved place (geofences run on the phone)
 - Low Power Mode (iPhone) or Battery Saver (Android) turned on: send location right away, with the alert “Sarah turned on Battery Saver — location may be limited.” Android’s Battery Saver stops location whenever the screen is off, so this captures a good last location first.
 - Low battery: one final update at 10% or below
@@ -108,21 +108,26 @@ Opening the app wakes nobody except people who are currently driving; walkers ar
 
 1. The viewer’s app pulls the latest data already on the server. No one else is woken.
 2. Each person shows their last upload with “Updated X min ago” (at most about 15 min old if they moved).
-3. For each person currently driving, the viewer’s app posts a viewing lease: “send to me until \<now + 3 min>”.
+3. For each person currently driving, the viewer’s app posts a viewing lease: “send to me until \<now + 3 min>”. The lease is an unencrypted room state event in the direct room with the driver (or a shared group room if there’s no direct room): type `m.grid.live_lease`, state key = the viewer’s user ID, content `{ until: <absolute time> }`. It holds only the viewer’s ID and a time, never a location.
 4. While the app stays open, it renews the lease about every minute. When the app closes, renewals stop and the lease expires on its own.
+5. A viewer whose app is already open sends a lease as soon as a person’s car badge appears, not just at the next renewal. “Viewing” means the app is on screen (any tab).
 
 **Drivers: live stream to the viewer only**
 
 | Item | Rule |
 | --- | --- |
-| How the driver learns | Over its open server connection (the app is already running while driving). Backup: if the viewer gets no live update within 20–30 s, its app sends one push; still nothing 20 s later shows “Can’t get live updates. Last update X ago.” |
+| How the driver learns | The driver reads the viewers’ lease state events. With the app open, from the room state the app already syncs. A swiped-away driver’s phone asks the server for the rooms’ state directly (no sync, so the app’s sync position and message inbox are never touched) during a drive: every 60 s when no lease is active, every 15 s while one is. One path for both. Backup: if the viewer gets no live update within 20–30 s, its app sends one push (waits for our own server; Grid’s push gateway can’t reach this app); still nothing shows “Can’t get live updates. Last update X ago.” (after 30 s) |
+| Lease expiry | Each lease carries an absolute expiry. The driver ignores one that has already expired, and never honors one for more than 3 min after it was posted (the server’s time on the state event; if that’s unknown, when this phone first saw it). Reading the same state again never extends it |
+| Who may post a lease | Every member may post their own lease: the rooms’ power levels allow `m.grid.live_lease` at level 0 (the server only accepts a state key equal to the sender). New rooms are created this way; for older rooms any member allowed to change power levels (normally the creator) adds it once their app has synced, retrying with backoff (30 s doubling, then every 10 min) until it succeeds. Until then the other person can’t ask in that room (a shared group room is used if there is one). The viewer and the updater use one check for “may I post a lease here” (the level needed for `m.grid.live_lease`, else state_default, against the user’s own level), from the room’s full current state; if the phone’s copy says no, it asks the server once more before giving up, and tries again in 15 s instead of waiting for the next minute’s renewal |
 | Send rate | Every 15 s while a lease is active |
 | Each send carries | Current speed, peak speed since last send (filtered), heading, battery |
-| Who receives it | Only the viewer (direct room or device-to-device message), not group rooms |
+| Who receives it | Only the viewer, as encrypted device-to-device (to-device) messages: never a room, so no location is kept in room history. The driver answers only people it’s sharing location with right now (same checks as a location update: sharing windows, pause, incognito, expired groups, at home) |
 | When the lease expires | Back to the nobody-viewing rules |
 | Multiple viewers | Follow the latest lease expiry among them |
 
 **Peak speed since last send** is the highest speed held for 5+ seconds, from readings with accuracy of about 30 m or better, after dropping impossible jumps. It can read slightly below a true instant peak, but never shows a parent a false spike. While a lease is active, the driver’s phone reads GPS about every 1 s, so each 15-second window has about 15 readings to judge from.
+
+**Built (Phase 1, driver live stream).** Messages: `m.grid.live_lease` (lease, room state, viewer → driver), `m.grid.live` (live point: position, accuracy, speed, peak, heading, battery, trip id), `m.grid.live.path` (drive so far, in parts). The driver streams only during a drive with plan rules on. With the app open, GPS reads about every 1 s while any lease is active; swiped away, it keeps the drive’s normal GPS (a reading about every 50 m or 15 s), so the peak there comes from fewer readings. The swiped-away check never reads the to-device inbox: it only asks the server for room state, so the app still gets every message it missed when it comes back. The server keeps the lease state (like all room state), but it holds only who asked and until when. The viewer’s card shows “LIVE · PEAK 52 MPH” while points arrive, and the pin and orange trail move with each point. Locate (Phase 2) and the push backup are not built yet.
 
 **Walkers and still people: Locate button**
 
@@ -263,6 +268,17 @@ The main limits come from iPhone push rules and from emulators lacking real moti
 - **Killed app timing.** The foreground service keeps running after the app is swiped away and hands its readings to a background handler that applies the same plan rules. While killed, the handler sets the service’s reading interval itself: **every 15 s during a drive, every 5 min otherwise** (so a drive start is noticed within about 5 minutes, and stops and arrivals go out promptly).
 - **Backup timer while the app is alive.** The handler ignores readings while the app is alive, and only takes over once it gets a reading after the app has died. The library stretches the service interval to as much as 30 min in the background, so with plan rules on the app holds it at **15 min or less** (re-applied every time the library changes its settings: going to the background, activity changes). That guarantees the handler takes over within 15 minutes of the app being killed. Shorter library values (for example while driving) are kept.
 
+**Swiping the app away (force close)**
+
+| Driver's phone | Live view | Drive and trip |
+| --- | --- | --- |
+| Android | Starts within about 1 min (lease check every 60 s), then every 15 s | Keeps recording from 15 s readings; drive ends after 10 min parked (walk-away can't be seen) |
+| iPhone | Doesn't start; continuous GPS stops | Only iOS wake-ups on big moves; gaps in trail, distance undercounted, top speed unreliable |
+
+- **End at next wake-up (iPhone):** nothing runs between iOS wake-ups, so at each wake-up, if a drive has had no reading for 10+ min, it ends at the last reading.
+- **Dead man's switch notification (both platforms):** during a drive the app keeps a local notification scheduled about 2 min ahead and pushes it back with every reading. If the app is swiped away or the location service is killed, readings stop and the phone shows it by itself: "Location sharing paused. Tap to resume." Quiet (no sound), since the person may be driving. No server involved.
+- Swiping away stops background location for every iPhone location app; this is the most that can be done without the person reopening the app.
+
 **Emulator testing**
 
 - Emulators have no real motion sensors, so the library reports “still” during GPX playback and sends few updates. Use the debug-only **Force moving (emulator testing)** switch (Settings > tap version 5 times > Developer Tools > Location Debugging).
@@ -282,7 +298,7 @@ Every drive draws an orange trail from its starting point to the car, live while
 | Item | Rule |
 | --- | --- |
 | Look | Orange line from the trip’s start point (a dot) to the car icon |
-| Viewer opens the app mid-drive | When the driver’s phone accepts the viewing lease, it first sends the trip-so-far path (simplified), then the 15-second live points extend the line |
+| Viewer opens the app mid-drive | When the driver’s phone accepts the viewing lease, it first sends the trip-so-far path (the trip simplification, at most 1,500 points, split into messages of at most 500 points to stay well under the server’s event size limit), then the 15-second live points extend the line |
 | While watching | Each live point extends the line; the car icon animates along it |
 | After the drive ends | Trail stays visible for 15 minutes, then disappears from the live map |
 | How it’s drawn | Inside the map (a native line layer), like the pins, so it never drifts while panning |
@@ -293,7 +309,7 @@ Every drive draws an orange trail from its starting point to the car, live while
 
 **Trip message (`m.grid.trip`).** One encrypted message per room: trip id, start and end time, distance, top speed, and the simplified path (points within 15 m of the line dropped; coordinates rounded to about 1 m; at most 1,500 points). It goes only to rooms that would get a location update right now (same sharing windows, pause, incognito and at-home checks, judged at the trip’s end point), never to linked agents. A merged trip (gas stop) keeps its id, so its re-upload replaces the first copy. Receivers keep it 28 days and drop it when the contact is removed.
 
-**Built so far:** the trail after a drive ends (from the trip message) and the driving report. The live trail during a drive waits for the driver live stream.
+**Built so far:** the trail after a drive ends (from the trip message), the driving report, and the live trail while watching a driver (drive so far + live points; it stays 2 min after the last point, then the finished trip’s trail takes over). Not yet: the car icon animating along the path.
 
 **History**
 
@@ -306,6 +322,13 @@ Every drive draws an orange trail from its starting point to the car, live while
 - Walking paths in history are sparse (uploads every 15 min), so history shows walks as places and times, not detailed walking routes.
 - Retention: 28 days of location history, paths and driving reports, kept on phones only.
 - Grid already stores per-room location history and has a history screen (`location_history_modal.dart`, `room_location_history_repository.dart`); these features extend it.
+
+**Who can see which history.** A phone only serves history (location history, trips, driving reports) from periods when it was actually sharing live location with the person asking. Each phone keeps a small per-person sharing log and filters by it; the server can't read history, so the owner's phone enforces this.
+
+- New friend or new group member: history starts when you connected. After 28 days, all visible history is from after that point.
+- Pauses, sharing windows, incognito, leaving and rejoining: those gaps never appear in that person's history.
+- Optional admin request: when inviting to a group, the admin can ask to see the invitee's past 28 days, marked optional or required to join. The invite screen says so plainly before accepting ("Sarah asks to see your location history and drives from the past 28 days"), with "Share past history" / "Join without it" (optional) or "Share and join" / "Decline" (required). It's a one-time handover that can't be taken back.
+- Rooms are created with history visibility "joined", so new members can't read room messages from before they joined.
 
 ## Compared with Grid today
 
@@ -330,7 +353,8 @@ Grid already has: activity-aware sending, a final update on stop, cruise mode, G
 | --- | --- |
 | Send rules, actuallyMoved, unknown-activity rule, viewing input | `lib/services/location/location_dispatch.dart` |
 | GPS accuracy per state (driving GPS override) | `lib/services/location/libre_location_service.dart` |
-| Viewing lease and Locate messages | `lib/services/room_service.dart`, `lib/services/message_processor.dart` |
+| Viewing lease and live stream | `lib/services/live/` (`live_messages.dart` formats, `live_driver_state.dart` leases + peak speed, `live_driver.dart` driver side, `live_viewer.dart` viewer side); `live_lease_grant.dart` lease power level for older rooms; wired in `room_service.dart`, `sync_manager.dart`, `main.dart`, `android_background_task.dart` |
+| Locate messages | `lib/services/room_service.dart`, `lib/services/message_processor.dart` |
 | Locate push handling | `lib/services/push/` |
 | Trip detection, recording, stats | New service (to be created) |
 | Car and battery badges on pins | `lib/screens/map/native_user_markers.dart` (car badge wired: `driving` flag via `UserDeviceStatusCache`; battery badge waiting for data) |

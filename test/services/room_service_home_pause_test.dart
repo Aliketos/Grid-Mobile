@@ -138,4 +138,88 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(sent.map((e) => e['geo_uri']), ['geo:0.01,0.0']);
   });
+
+  group('10 m duplicate filter', () {
+    test('plan-rule important moments go out even without a move', () {
+      // The 12:20:07 case: a stop during a drive, 0 m from the last send.
+      expect(
+          RoomService.skipAsTooSmallMove(
+              distanceMeters: 0,
+              agentRoom: false,
+              drivingChanged: false,
+              important: true),
+          isFalse);
+      expect(
+          RoomService.skipAsTooSmallMove(
+              distanceMeters: 0,
+              agentRoom: false,
+              drivingChanged: false,
+              important: false),
+          isTrue,
+          reason: 'an ordinary reading that barely moved is still dropped');
+      expect(
+          RoomService.skipAsTooSmallMove(
+              distanceMeters: 3,
+              agentRoom: false,
+              drivingChanged: true,
+              important: false),
+          isFalse);
+      expect(
+          RoomService.skipAsTooSmallMove(
+              distanceMeters: 25,
+              agentRoom: false,
+              drivingChanged: false,
+              important: false),
+          isFalse);
+    });
+
+    test('the important flag survives copies (queue, GPS snapshot swap)', () {
+      final fix = LocationUpdate(
+        latitude: 40.75,
+        longitude: -73.98,
+        accuracy: 5,
+        speed: 0,
+        heading: 0,
+        altitude: 0,
+        timestamp: DateTime(2026, 1, 5, 12, 20, 7),
+        isMoving: false,
+      );
+      expect(fix.important, isFalse);
+      final marked = fix.copyWith(important: true);
+      expect(marked.copyWith(driving: true).important, isTrue);
+      expect(marked.toMap().containsKey('important'), isFalse,
+          reason: 'never sent or stored');
+    });
+  });
+
+  group('Driving flag and duplicate readings', () {
+    LocationUpdate fix({bool? driving, int sec = 0, double lat = 40.75}) =>
+        LocationUpdate(
+          latitude: lat,
+          longitude: -73.98,
+          accuracy: 5,
+          speed: 0,
+          heading: 0,
+          altitude: 0,
+          timestamp: DateTime(2026, 1, 5, 12, 45, 32 + sec),
+          isMoving: false,
+          driving: driving,
+        );
+
+    test('a send without the flag (location request reply) gets it', () {
+      expect(RoomService.withDrivingFlag(fix(), true).driving, isTrue);
+      expect(RoomService.withDrivingFlag(fix(), false).driving, isFalse);
+      expect(RoomService.withDrivingFlag(fix(driving: false), true).driving,
+          isFalse, reason: 'a flag already set is kept');
+      expect(RoomService.withDrivingFlag(fix(), null).driving, isNull,
+          reason: 'plan rules off: unknown');
+    });
+
+    test('the same reading delivered twice is recognised', () {
+      expect(RoomService.isSameReading(fix(), fix()), isTrue);
+      expect(RoomService.isSameReading(null, fix()), isFalse);
+      expect(RoomService.isSameReading(fix(), fix(sec: 1)), isFalse);
+      expect(RoomService.isSameReading(fix(), fix(lat: 40.7501)), isFalse);
+    });
+  });
 }

@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} godz. {minutes} min",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Nieznane miejsce",
-  "drivesTopSpeedShort": "maks. {speed}"
+  "drivesTopSpeedShort": "maks. {speed}",
+  "liveViewLive": "NA ŻYWO",
+  "liveViewPeak": "NA ŻYWO · MAKS. {speed}",
+  "liveViewUnavailable": "Nie można pobrać aktualizacji na żywo. Ostatnia aktualizacja {ago}."
 }

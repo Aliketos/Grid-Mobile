@@ -1,4 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// In-memory snapshot of a contact's last-known device-side context
 /// (speed/heading/accuracy + battery). Lives separately from the
@@ -24,6 +28,79 @@ class UserDeviceStatusCache extends ChangeNotifier {
 
   DeviceStatus? statusFor(String userId) => _byUser[userId];
 
+  /// Everyone with a status.
+  Iterable<String> get userIds => _byUser.keys;
+
+  /// Where the car-badge part (driving flag + send time) is saved, so the
+  /// badge comes back after this app restarts. Sync doesn't deliver
+  /// already-seen location messages again, so without this the badge would
+  /// stay off until the driver's next send (up to 15 min).
+  static const prefsKey = 'device_status_driving_v1';
+  SharedPreferences? _prefs;
+
+  /// Brings back saved driving flags (the 20-minute rule still applies).
+  /// Never replaces a status already received this session.
+  Future<void> restore(SharedPreferences prefs) async {
+    _prefs = prefs;
+    final raw = prefs.getString(prefsKey);
+    if (raw == null) return;
+    var n = 0;
+    try {
+      final j = jsonDecode(raw);
+      if (j is! Map) return;
+      j.forEach((k, v) {
+        if (k is! String || v is! Map || _byUser.containsKey(k)) return;
+        final d = v['d'], s = v['s'], u = v['u'];
+        if (u is! int) return;
+        _byUser[k] = DeviceStatus(
+          driving: d is bool ? d : null,
+          sentAt: s is int ? DateTime.fromMillisecondsSinceEpoch(s) : null,
+          updatedAt: DateTime.fromMillisecondsSinceEpoch(u),
+        );
+        n++;
+      });
+    } catch (e) {
+      print('[Live] saved driving flags unreadable: $e');
+      return;
+    }
+    print('[Live] restored saved driving flags for $n person(s)');
+    if (n > 0) notifyListeners();
+  }
+
+  void _save() {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    final j = {
+      for (final e in _byUser.entries)
+        e.key: {
+          if (e.value.driving != null) 'd': e.value.driving,
+          if (e.value.sentAt != null) 's': e.value.sentAt!.millisecondsSinceEpoch,
+          'u': e.value.updatedAt.millisecondsSinceEpoch,
+        }
+    };
+    unawaited(prefs.setString(prefsKey, jsonEncode(j)));
+  }
+
+  /// Why [userId]'s car badge is on or off at [now], for logs.
+  String badgeReason(String userId, DateTime now) {
+    final s = _byUser[userId];
+    if (s == null) return 'no location message from them yet';
+    final sent = s.sentAt ?? s.updatedAt;
+    final age = now.difference(sent);
+    final when = 'sent ${age.inMinutes} min ${age.inSeconds % 60} s ago';
+    switch (s.driving) {
+      case true:
+        return s.isDrivingAt(now)
+            ? 'latest message says driving ($when)'
+            : 'latest driving message is too old ($when; limit '
+                '${DeviceStatus.drivingFreshFor.inMinutes} min)';
+      case false:
+        return 'latest message says not driving ($when)';
+      default:
+        return 'latest message has no driving flag ($when)';
+    }
+  }
+
   void update(String userId, DeviceStatus status) {
     // Messages can be processed out of order (sync catching up): never let
     // an older message replace a newer one.
@@ -33,6 +110,7 @@ class UserDeviceStatusCache extends ChangeNotifier {
       return;
     }
     _byUser[userId] = status;
+    _save();
     notifyListeners();
   }
 
@@ -42,6 +120,7 @@ class UserDeviceStatusCache extends ChangeNotifier {
 
   void clear() {
     _byUser.clear();
+    _prefs?.remove(prefsKey);
     notifyListeners();
   }
 }

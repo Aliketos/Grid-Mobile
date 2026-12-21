@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} giờ {minutes} phút",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Địa điểm không xác định",
-  "drivesTopSpeedShort": "tối đa {speed}"
+  "drivesTopSpeedShort": "tối đa {speed}",
+  "liveViewLive": "TRỰC TIẾP",
+  "liveViewPeak": "TRỰC TIẾP · TỐI ĐA {speed}",
+  "liveViewUnavailable": "Không thể nhận cập nhật trực tiếp. Cập nhật lần cuối {ago}."
 }

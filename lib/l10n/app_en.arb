@@ -3763,5 +3763,23 @@
     "placeholders": {
       "speed": {"type": "String"}
     }
+  },
+  "liveViewLive": "LIVE",
+  "@liveViewLive": {
+    "description": "Pill (all caps) on a person's card while their live drive updates arrive"
+  },
+  "liveViewPeak": "LIVE · PEAK {speed}",
+  "@liveViewPeak": {
+    "description": "Pill (all caps) while watching a driver live: peak speed since the last update, e.g. LIVE · PEAK 52 MPH",
+    "placeholders": {
+      "speed": {"type": "String"}
+    }
+  },
+  "liveViewUnavailable": "Can't get live updates. Last update {ago}.",
+  "@liveViewUnavailable": {
+    "description": "Shown on a driver's card when live updates stop arriving; ago is e.g. '5m ago'",
+    "placeholders": {
+      "ago": {"type": "String"}
+    }
   }
 }

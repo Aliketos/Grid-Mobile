@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} h {minutes} min",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Okänd plats",
-  "drivesTopSpeedShort": "max {speed}"
+  "drivesTopSpeedShort": "max {speed}",
+  "liveViewLive": "LIVE",
+  "liveViewPeak": "LIVE · TOPP {speed}",
+  "liveViewUnavailable": "Kan inte hämta liveuppdateringar. Senaste uppdatering {ago}."
 }

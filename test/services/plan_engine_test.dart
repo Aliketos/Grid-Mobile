@@ -303,6 +303,62 @@ void main() {
     });
   });
 
+  group('Drive restored at app start', () {
+    test('the next reading goes out with driving=true, once', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final before = PlanEngine();
+      final d = _startDrive(before, _t0);
+      expect(d.driveEvent, PlanDriveEvent.started);
+      await before.save(prefs);
+
+      // App restarted 2 min later, mid-drive (stuck in traffic: no move).
+      final engine = PlanEngine.load(prefs);
+      expect(engine.isDriving, isTrue);
+      expect(engine.announceRestoredDrive(), isTrue);
+      final at = _t0.add(const Duration(minutes: 2));
+      final first = engine.onFix(_fix(0, at, speed: 0), at);
+      expect(first.post, isTrue, reason: 'viewers get the car badge now');
+      expect(first.important, isTrue, reason: 'beats the 10 m filter');
+      expect(engine.isDriving, isTrue, reason: 'sent as driving=true');
+      final next = at.add(const Duration(seconds: 15));
+      expect(engine.onFix(_fix(0, next, speed: 0), next).post, isFalse,
+          reason: 'only once');
+    });
+
+    test('without a restored drive nothing extra is sent', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final before = PlanEngine();
+      before.onFix(_fix(0, _t0), _t0);
+      await before.save(prefs);
+      final engine = PlanEngine.load(prefs);
+      expect(engine.announceRestoredDrive(), isFalse);
+      final at = _t0.add(const Duration(minutes: 2));
+      expect(engine.onFix(_fix(0, at), at).post, isFalse);
+    });
+  });
+
+  group('Important moments', () {
+    test('drive start and end are important; routine readings are not', () {
+      final engine = PlanEngine();
+      final starts = <bool>[];
+      final ends = <bool>[];
+      var routineImportant = false;
+      for (final f in _killedDrive()) {
+        final d = engine.onFix(f, f.timestamp);
+        if (d.driveEvent == PlanDriveEvent.started) starts.add(d.important);
+        if (d.driveEvent == PlanDriveEvent.ended) ends.add(d.important);
+        if (d.driveEvent == null && !d.post && d.important) {
+          routineImportant = true;
+        }
+      }
+      expect(starts, [true]);
+      expect(ends, [true]);
+      expect(routineImportant, isFalse, reason: 'unsent is never important');
+    });
+  });
+
   group('Drive start and end send right away', () {
     test('drive start and drive end readings are always sent', () {
       final engine = PlanEngine();

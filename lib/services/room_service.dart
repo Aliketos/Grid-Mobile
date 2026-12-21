@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;
 import 'dart:math';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -25,6 +27,12 @@ import 'location/location_dispatch.dart';
 import 'location/location_update.dart';
 import 'location/plan_send_policy.dart' show planSnapshotAccuracyMeters;
 import 'location/plan_reading_level.dart' show PlanDriveEvent;
+import 'location/plan_heartbeat_cap.dart';
+import 'debug/emulator_motion_override.dart';
+import 'live/live_driver.dart';
+import 'live/live_lease_grant.dart';
+import 'live/live_messages.dart' show ViewLease;
+import 'live/live_viewer.dart' show LiveViewState;
 import 'package:grid_frontend/utilities/lat_lng_validation.dart';
 import 'linked_agent_service.dart';
 import 'location/location_sharing_guard.dart';
@@ -79,6 +87,46 @@ class RoomService {
   StreamSubscription<LocationUpdate>? _locationStreamSub;
   StreamSubscription<Trip>? _tripSub;
   StreamSubscription<PlanDriveEvent>? _driveMomentSub;
+
+  // Live viewing, driver side: one step at a time, in reading order.
+  Future<void> _liveChain = Future.value();
+  LiveDriver? _liveDriver;
+
+  Future<LiveDriver> _live() async => _liveDriver ??= LiveDriver(
+        client: client,
+        users: userService,
+        agents: linkedAgents,
+        trips: TripRepository(DatabaseService()),
+        prefs: await SharedPreferences.getInstance(),
+        isPaused: () => _disposed || (locationDispatch?.isPaused ?? false),
+      );
+
+  /// Live viewing: records the reading and sends a live point when due.
+  /// While someone watches a drive, GPS reads about every second.
+  void _liveReading(LocationUpdate fix) {
+    final dispatch = locationDispatch;
+    if (dispatch == null || !dispatch.planRulesEnabled) return;
+    _liveChain = _liveChain.then((_) async {
+      try {
+        final driver = await _live();
+        final driving = dispatch.planDriving == true;
+        if (driving) {
+          // Viewers' leases are room state, already synced by the app.
+          await driver.applyLeases(LiveDriver.leasesInLocalState(client),
+              at: fix);
+        }
+        final watched = await driver.onReading(fix, driving: driving);
+        if (_disposed) return;
+        if (watched != PlanHeartbeatCap.liveBoost) {
+          PlanHeartbeatCap.liveBoost = watched;
+          print('[Live] GPS every second: ${watched ? 'on' : 'off'}');
+          await dispatch.reapplyPreset();
+        }
+      } catch (e) {
+        print('[Live] reading failed: $e');
+      }
+    });
+  }
   Timer? _agentRetryTimer;
   bool _disposed = false;
   bool get isDisposed => _disposed;
@@ -112,6 +160,13 @@ class RoomService {
     });
     // Subscribe to location updates
     _locationManager = locationManager;
+    // DEBUG + EMULATOR ONLY ("Force moving" switch): a quick GPS reading
+    // every 30 s for the plan engine, because the plan's low reading level
+    // gets no locations on an emulator. The switch only turns on in a debug
+    // build on an emulator; this hook isn't even set in release.
+    if (kDebugMode) {
+      EmulatorMotionOverride.quickReading = _emulatorQuickReading;
+    }
     _locationStreamSub =
         locationManager.locationStream.listen((location) => _onLocation(location));
   }
@@ -121,6 +176,10 @@ class RoomService {
   Future<void> _onLocation(LocationUpdate location,
       {bool confirming = false}) async {
     if (_disposed) return;
+    if (!confirming && isSameReading(_currentLocation, location)) {
+      print('[Plan] same reading delivered twice, ignored');
+      return;
+    }
     // Always keep `_currentLocation` warm - it's read by callers like
     // `pingNow()` regardless of whether we choose to post this fix.
     _currentLocation = location;
@@ -136,6 +195,7 @@ class RoomService {
     // quick GPS reading now instead of waiting minutes for the next one.
     final confirm = !confirming &&
         (locationDispatch?.takeSpeedConfirmRequest() ?? false);
+    _liveReading(location);
     if (post) {
       var toSend = location;
       // Plan rules: a cell/Wi-Fi reading can be 20-100 m off. Try one
@@ -151,8 +211,9 @@ class RoomService {
           toSend = snap;
         }
       }
-      _handleLocationUpdate(
-          toSend.copyWith(driving: locationDispatch?.planDriving));
+      _handleLocationUpdate(toSend.copyWith(
+          driving: locationDispatch?.planDriving,
+          important: locationDispatch?.lastPostImportant ?? false));
     }
     if (confirm) {
       print('[Plan] unconfirmed driving speed: taking a quick GPS reading');
@@ -164,6 +225,20 @@ class RoomService {
       }
       await _onLocation(snap, confirming: true);
     }
+  }
+
+  /// See [EmulatorMotionOverride.quickReading]. Debug builds only.
+  Future<void> _emulatorQuickReading() async {
+    if (!kDebugMode || _disposed) return;
+    if (locationDispatch?.planRulesEnabled != true) return;
+    final snap = await _locationManager.getGpsSnapshot();
+    if (_disposed) return;
+    if (snap == null || !isFiniteLatLng(snap.latitude, snap.longitude)) {
+      print('[Emulator] quick GPS reading: none');
+      return;
+    }
+    print('[Emulator] quick GPS reading for the plan engine');
+    await _onLocation(snap);
   }
 
   /// A drive started or ended with no reading in hand (see
@@ -188,7 +263,7 @@ class RoomService {
     if (!await sharingGuard.allows(fix) || _disposed || dispatch.isPaused) {
       return;
     }
-    fix = fix.copyWith(driving: dispatch.planDriving);
+    fix = fix.copyWith(driving: dispatch.planDriving, important: true);
     dispatch.notePlanSend(fix);
     print('[Plan] sending drive change (driving: ${fix.driving})');
     _handleLocationUpdate(fix);
@@ -196,6 +271,10 @@ class RoomService {
 
   void dispose() {
     _disposed = true;
+    liveLeaseGrant.stop();
+    if (EmulatorMotionOverride.quickReading == _emulatorQuickReading) {
+      EmulatorMotionOverride.quickReading = null;
+    }
     _agentRetryTimer?.cancel();
     _locationStreamSub?.cancel();
     _locationStreamSub = null;
@@ -222,7 +301,12 @@ class RoomService {
   LocationUpdate? _pendingLocation;
   
   void _queueLocationUpdate(LocationUpdate location) {
-    _pendingLocation = location;
+    // A newer reading replacing a queued important moment keeps it
+    // important, so the moment isn't lost to the debounce.
+    final pending = _pendingLocation;
+    _pendingLocation = pending != null && pending.important && !location.important
+        ? location.copyWith(important: true)
+        : location;
 
     // Cancel any existing timer
     _locationUpdateTimer?.cancel();
@@ -282,6 +366,10 @@ class RoomService {
     }
     await prefs.setBool(flag, true);
   }
+
+  /// Live viewing: lets every member post their own viewing lease in our
+  /// Grid rooms (see [LiveLeaseGrant]). Start once sync is ready.
+  late final LiveLeaseGrant liveLeaseGrant = LiveLeaseGrant(client);
 
   // Throttle re-share per (room|user) so a burst of device-list changes
   // doesn't spam to-device sends.
@@ -387,6 +475,22 @@ class RoomService {
         isDirect: true,
         preset: CreateRoomPreset.privateChat,
         invite: [matrixUserId],
+        // The server's own defaults, plus: anyone may publish their own
+        // live viewing lease. (Replaces the whole events map, so the
+        // defaults are spelled out.)
+        powerLevelContentOverride: {
+          'events': {
+            'm.room.name': 50,
+            'm.room.power_levels': 100,
+            'm.room.history_visibility': 100,
+            'm.room.canonical_alias': 50,
+            'm.room.avatar': 50,
+            'm.room.tombstone': 100,
+            'm.room.server_acl': 100,
+            'm.room.encryption': 100,
+            ViewLease.stateType: 0,
+          },
+        },
         initialState: [
           StateEvent(
             type: 'm.room.encryption',
@@ -782,6 +886,7 @@ class RoomService {
           // And the drives they shared with us.
           try {
             await TripRepository(DatabaseService()).deleteUser(userId);
+            LiveViewState.instance.forget(userId);
           } catch (e) {
             print("Trip cleanup failed for $userId: $e");
           }
@@ -838,6 +943,8 @@ class RoomService {
         'm.room.tombstone': 100,
         'm.room.server_acl': 100,
         'm.room.encryption': 100,
+        // Live viewing: anyone may publish their own viewing lease.
+        ViewLease.stateType: 0,
       },
       'events_default': 0,
       'invite': 100,
@@ -926,7 +1033,41 @@ class RoomService {
     }
   }
 
+  /// Grid's per-room duplicate filter: a send that moved under 10 m is
+  /// dropped, except for agent rooms (the dispatcher throttles those), a
+  /// change of the driving flag (car badge on/off), and plan-rule important
+  /// moments (stop, drive start/end, keep-alive, battery), which the plan
+  /// already decided must go out.
+  @visibleForTesting
+  static bool skipAsTooSmallMove({
+    required double distanceMeters,
+    required bool agentRoom,
+    required bool drivingChanged,
+    required bool important,
+  }) =>
+      distanceMeters < 10 && !agentRoom && !drivingChanged && !important;
+
+  /// Plan rules: every location message carries the driving flag, whatever
+  /// path sent it (a reply to a location request, a new member joining,
+  /// the Ping button). Without it a viewer's car badge turns off mid-drive.
+  @visibleForTesting
+  static LocationUpdate withDrivingFlag(LocationUpdate location, bool? planDriving) =>
+      location.driving == null && planDriving != null
+          ? location.copyWith(driving: planDriving)
+          : location;
+
+  /// Whether [b] is the same reading as [a] delivered again (same time and
+  /// place), e.g. the tracking service's first reading and the start-up
+  /// one-off reading being one Android fix.
+  @visibleForTesting
+  static bool isSameReading(LocationUpdate? a, LocationUpdate b) =>
+      a != null &&
+      a.timestamp == b.timestamp &&
+      a.latitude == b.latitude &&
+      a.longitude == b.longitude;
+
   Future<bool> sendLocationEvent(String roomId, LocationUpdate location) async {
+    location = withDrivingFlag(location, locationDispatch?.planDriving);
     if (!await sharingGuard.allows(location) || _disposed) return false;
     final room = client.getRoomById(roomId);
     if (room == null || room.membership != Membership.join) {
@@ -957,13 +1098,17 @@ class RoomService {
         // The dispatcher already throttles agent updates. Preserve its
         // stationary heartbeats so capture time stays useful to the agent.
         // A change in the driving flag always goes out (car badge on/off).
-        if (distance < 10 &&
-            !isAgentRoom(room) &&
-            lastLocation.driving == location.driving) {
+        if (skipAsTooSmallMove(
+            distanceMeters: distance,
+            agentRoom: isAgentRoom(room),
+            drivingChanged: lastLocation.driving != location.driving,
+            important: location.important)) {
           print("⚠️  Skipping - only moved ${distance.toStringAsFixed(1)}m (threshold: 10m)");
           return false;
         }
-        print("📍 Moved ${distance.toStringAsFixed(1)}m since last update");
+        print(distance < 10 && location.important
+            ? "📍 Important moment: sending though only moved ${distance.toStringAsFixed(1)}m"
+            : "📍 Moved ${distance.toStringAsFixed(1)}m since last update");
       }
 
         // Create a unique hash for the location message (legacy fallback)
@@ -1015,6 +1160,10 @@ class RoomService {
           // Track the sent message
           _recentlySentMessages.putIfAbsent(roomId, () => {}).add(messageHash);
           _lastSentLocationByRoom[roomId] = location; // Update last sent location
+          if (locationDispatch?.planRulesEnabled == true) {
+            print('[Plan] sent location driving=${location.driving}'
+                '${location.important ? ' (important)' : ''} to $roomId');
+          }
 
           // Trim history if needed
           if (_recentlySentMessages[roomId]!.length > _maxMessageHistory) {
@@ -1084,7 +1233,8 @@ class RoomService {
   Future<void> updateRooms(LocationUpdate location) async {
     // Prevent rapid duplicate updates
     final now = DateTime.now();
-    if (_lastUpdateTime != null && 
+    if (!location.important &&
+        _lastUpdateTime != null &&
         now.difference(_lastUpdateTime!).inSeconds < 3) {
       print("[RoomService] Skipping duplicate room update (too soon after last update)");
       return;

@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} j {minutes} mnt",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Tempat tidak dikenal",
-  "drivesTopSpeedShort": "maks {speed}"
+  "drivesTopSpeedShort": "maks {speed}",
+  "liveViewLive": "LANGSUNG",
+  "liveViewPeak": "LANGSUNG · PUNCAK {speed}",
+  "liveViewUnavailable": "Tidak bisa mendapatkan pembaruan langsung. Pembaruan terakhir {ago}."
 }

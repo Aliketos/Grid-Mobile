@@ -43,6 +43,7 @@ import 'package:grid_frontend/services/sharing_state_notifier.dart';
 import 'package:grid_frontend/services/location/location_dispatch.dart';
 import 'package:grid_frontend/services/location/home_geofence_service.dart';
 import 'package:grid_frontend/services/user_device_status_cache.dart';
+import 'package:grid_frontend/services/live/live_viewer.dart';
 import 'package:grid_frontend/services/log_stream_service.dart';
 import 'package:grid_frontend/services/theme_controller.dart';
 import 'package:grid_frontend/services/units_controller.dart';
@@ -238,6 +239,8 @@ Future<void> _boot() async {
   final prefs = await _tryBootStep(
       'prefs', SharedPreferences.getInstance(), const Duration(seconds: 5));
   if (prefs != null) applySavedMapsUrl(prefs);
+  // Car badges survive a restart (still subject to the 20-minute rule).
+  if (prefs != null) await UserDeviceStatusCache.instance.restore(prefs);
   String? token = prefs?.getString('token');
 
   if (token != null && token.isNotEmpty) {
@@ -305,6 +308,14 @@ Future<void> _boot() async {
     roomLocationHistoryRepository: roomLocationHistoryRepository,
   )..locationDispatch = locationDispatch;
 
+  // Live viewing, viewer side: asks drivers for live updates while the app
+  // is open and takes in their live points (docs/PLAN.md).
+  LiveViewer(
+    client: client,
+    locationRepository: locationRepository,
+    userRepository: userRepository,
+  ).start();
+
   final messageParser = MessageParser();
 
   runApp(
@@ -355,6 +366,10 @@ Future<void> _boot() async {
         // UI reflects the latest gridv 2 payload.
         ChangeNotifierProvider<UserDeviceStatusCache>.value(
           value: UserDeviceStatusCache.instance,
+        ),
+        // Live viewing: trail, speed and peak while watching a driver.
+        ChangeNotifierProvider<LiveViewState>.value(
+          value: LiveViewState.instance,
         ),
 
         // Provide the RoomService: the same one SyncManager and

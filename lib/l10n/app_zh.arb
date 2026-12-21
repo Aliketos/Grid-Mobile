@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} 小时 {minutes} 分钟",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "未知地点",
-  "drivesTopSpeedShort": "最高 {speed}"
+  "drivesTopSpeedShort": "最高 {speed}",
+  "liveViewLive": "实时",
+  "liveViewPeak": "实时 · 最高 {speed}",
+  "liveViewUnavailable": "无法获取实时更新。上次更新 {ago}。"
 }

@@ -1137,5 +1137,8 @@
   "drivesHoursMinutes": "{hours} u {minutes} min",
   "drivesFromTo": "{from} → {to}",
   "drivesUnknownPlace": "Onbekende plek",
-  "drivesTopSpeedShort": "max {speed}"
+  "drivesTopSpeedShort": "max {speed}",
+  "liveViewLive": "LIVE",
+  "liveViewPeak": "LIVE · PIEK {speed}",
+  "liveViewUnavailable": "Geen live-updates beschikbaar. Laatste update {ago}."
 }
